@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="MonitorModule/MonitorModule.csproj" Id="7c1f4a90-3b2e-4d61-8a55-0e9d2f1b6c34" />
+  <Project Path="DynamicIsland/DynamicIsland.csproj" Id="b3e6d215-9a47-4c08-bf31-6d5e8a0c72f9" />
+</Solution>

@@ -1,0 +1,43 @@
+# 灵动岛 · 硬件状态（WPF 版）
+
+由 Python/tkinter 版 `PIDAN-UI-LINDONG-EGGY` 重写而来：.NET 10 + C# 14，双项目解决方案。
+
+## 项目结构
+
+- `MonitorModule`：纯采样类库（PDH / NVML / Win32），零 NuGet 依赖、零界面依赖。
+  - `ISamplingService` 同时提供 `SampleUpdated` 事件、`GetSnapshot()` 与 `CollectOnce()`，三者复用唯一 `CollectCore()`。
+  - 系统 API 默认使用 `[LibraryImport]`；仅 `PdhGetFormattedCounterArrayW`（变长缓冲）保留 `[DllImport]`。
+- `DynamicIsland`：WPF 应用，包含配置、全屏检测、自启、主题、轮换、托盘、错误报告服务与全部界面。
+  - `Native/WindowApi.cs` 负责 DPI/全屏 API；`GetClassNameW` 因 `StringBuilder` 限制保留 `[DllImport]`。
+  - 主胶囊为无边框逐像素透明置顶窗；设置面板为模态标准 Dialog；报告窗为非模态可缩放 Dialog。
+
+## 构建与运行
+
+目标机需安装 **.NET 10 Desktop Runtime**（框架依赖发布）。
+
+```bash
+dotnet build PidanUI-Hardware-Dynamic-Island-DotNet.slnx -c Release
+dotnet build MonitorModule/MonitorModule.csproj -c Release
+dotnet run --project DynamicIsland/DynamicIsland.csproj -c Release
+dotnet publish DynamicIsland/DynamicIsland.csproj -c Release -r win-x64 --self-contained false -o publish
+```
+
+`publish` 只针对启动项目，`MonitorModule.dll` 会随 `ProjectReference` 自动进入产物。
+
+## 功能与交互
+
+- 顶部居中胶囊常驻显示 CPU / 内存 / GPU / 磁盘 / 网速；台式机自动隐藏电池列。
+- 四套主题（深色 / 粉白 / 冷白 / 薄荷），轮播图模式下临时锁定经典黑，退出后还原用户主题。
+- 悬停弹簧形变、按下下沉手感；齿轮打开设置；右键菜单覆盖主题、刷新频率、轮换、反馈与退出。
+- 「收起为托盘图标」使用系统托盘，不再有原版可拖拽的 mini 悬浮窗。
+- 旧 VBS 开机自启会迁移为启动文件夹 `.lnk`，避免双启。
+
+## 数据与目录
+
+- 配置：`%LOCALAPPDATA%\LINDONG-EGGY\config.json`，只改 `theme` / `photos` / `photo_interval` 三键，其他键原样保留。
+- 轮播图：程序目录旁外部 `carousel/*.png`，按 556:44 居中裁剪并输出 1200px 宽 PNG，不随程序打包。
+- 反馈地址：https://eggyui.mysxl.cn
+
+## 已知限制
+
+多显示器仅按主屏计算；独占全屏游戏可能压过置顶；NVML 温度仅 NVIDIA 可用，PDH 计数器缺失时 GPU 利用率静默降级。

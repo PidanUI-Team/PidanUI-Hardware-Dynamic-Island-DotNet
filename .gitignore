@@ -1,0 +1,14 @@
+# 构建产物
+[Bb]in/
+[Oo]bj/
+[Pp]ublish/
+[Dd]ebug/
+[Rr]elease/
+.vs/
+*.user
+*.suo
+*.log
+
+# 用户轮播图（运行时外部目录，不入库）
+carousel/*.png
+!carousel/.gitkeep

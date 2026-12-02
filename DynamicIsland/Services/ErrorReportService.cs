@@ -1,0 +1,70 @@
+using System.Globalization;
+using System.Text;
+using DynamicIsland.Models;
+using DynamicIsland.Services.Interfaces;
+
+namespace DynamicIsland.Services;
+
+/// <summary>收集环境、堆栈与最近错误，生成可一键复制的纯文本报告。</summary>
+public sealed class ErrorReportService : IErrorReportService
+{
+    private readonly object _gate = new();
+    private readonly Queue<ReportEntry> _history = new();
+    private Action<string>? _viewer;
+
+    /// <summary>由应用启动阶段注册报告窗口的打开方式，避免服务依赖具体窗口。</summary>
+    public void RegisterViewer(Action<string> viewer) => _viewer = viewer;
+
+    public void Record(string source, Exception exception)
+    {
+        lock (_gate)
+        {
+            _history.Enqueue(new ReportEntry(DateTimeOffset.Now, source, exception.ToString()));
+            while (_history.Count > 12)
+            {
+                _history.Dequeue();
+            }
+        }
+    }
+
+    public string BuildReport(Exception? current = null)
+    {
+        if (current is not null)
+        {
+            Record("未处理异常", current);
+        }
+
+        StringBuilder sb = new();
+        sb.AppendLine("灵动岛 · 硬件状态 错误报告");
+        sb.AppendLine($"版本：4.0.0");
+        sb.AppendLine($"时间：{DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)}");
+        sb.AppendLine($"系统：{Environment.OSVersion} / {(Environment.Is64BitOperatingSystem ? "x64" : "x86")}");
+        sb.AppendLine($".NET：{Environment.Version}");
+        sb.AppendLine($"程序目录：{AppContext.BaseDirectory}");
+        sb.AppendLine($"反馈地址：{AppConstants.FeedbackUrl}");
+        sb.AppendLine();
+        sb.AppendLine("=== 本次错误 ===");
+        sb.AppendLine(current?.ToString() ?? "（手动生成，无未处理异常）");
+        sb.AppendLine();
+        sb.AppendLine("=== 近期错误 ===");
+
+        lock (_gate)
+        {
+            foreach (ReportEntry item in _history.Reverse())
+            {
+                sb.AppendLine($"[{item.At:HH:mm:ss}] {item.Source}");
+                sb.AppendLine(item.Text);
+            }
+        }
+
+        sb.AppendLine();
+        sb.AppendLine("=== 问题说明 ===");
+        return sb.ToString();
+    }
+
+    public void Show(Exception? exception = null)
+    {
+        string text = BuildReport(exception);
+        _viewer?.Invoke(text);
+    }
+}

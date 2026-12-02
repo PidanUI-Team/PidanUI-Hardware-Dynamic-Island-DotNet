@@ -1,0 +1,314 @@
+using System.Collections.ObjectModel;
+using System.Windows.Media;
+using System.Windows.Threading;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using DynamicIsland.Models;
+using DynamicIsland.Services.Interfaces;
+using DynamicIsland.Themes;
+using MonitorModule;
+using MonitorModule.Models;
+
+namespace DynamicIsland.ViewModels;
+
+/// <summary>主胶囊状态机：业务状态与命令集中于此，弹簧量留在视图。</summary>
+public sealed partial class IslandViewModel : ObservableObject
+{
+    private readonly Dispatcher _ui;
+    private readonly ISamplingService _sampling;
+    private readonly IConfigService _config;
+    private readonly IThemeService _theme;
+    private readonly IPhotoService _photo;
+    private readonly IScaleService _scale;
+    private readonly IFullscreenDetector _fullscreen;
+    private readonly IAutoStartService _autoStart;
+    private readonly IErrorReportService _error;
+    private readonly ITrayService _tray;
+
+    public IslandViewModel(
+        ISamplingService sampling,
+        IConfigService config,
+        IThemeService theme,
+        IPhotoService photo,
+        IScaleService scale,
+        IFullscreenDetector fullscreen,
+        IAutoStartService autoStart,
+        IErrorReportService error,
+        ITrayService tray)
+    {
+        _ui = System.Windows.Application.Current.Dispatcher;
+        _sampling = sampling;
+        _config = config;
+        _theme = theme;
+        _photo = photo;
+        _scale = scale;
+        _fullscreen = fullscreen;
+        _autoStart = autoStart;
+        _error = error;
+        _tray = tray;
+
+        _sampling.SampleUpdated += OnSampleUpdated;
+        _sampling.MonitorFaulted += (_, args) => _error.Record(args.Source, args.Exception);
+        _theme.ThemeChanged += (_, _) => ApplyTheme();
+        _photo.Changed += (_, _) => ApplyPhoto();
+        _fullscreen.StateChanged += (_, active) =>
+            _ui.InvokeAsync(() => HiddenForFullscreen = active);
+        _config.Changed += (_, _) => OnConfigChanged();
+
+        SampleSnapshot initial = _sampling.GetSnapshot();
+        HasBattery = initial.BatteryPercent.HasValue;
+        BuildColumns();
+        ApplyTheme();
+
+        _photo.Scan();
+        bool shouldRotate = _config.Photos && _photo.HasPhotos;
+        if (shouldRotate)
+        {
+            _theme.LockDark();
+            _photo.SetEnabled(true);
+        }
+        else if (_config.Photos && !_photo.HasPhotos)
+        {
+            _photo.SetEnabled(false);
+        }
+
+        ApplyPhoto();
+        RefreshSeconds = 1;
+        PhotoIntervalIndex = _config.PhotoInterval switch
+        {
+            10 => 0,
+            60 => 2,
+            _ => 1,
+        };
+        FullscreenHide = false;
+        AutoStart = _autoStart.IsEnabled;
+
+        UpdateScale();
+        ApplySnapshot(initial);
+    }
+
+    // ==== 供视图订阅的动作 ====
+    public event Action? OpenSettingsRequested;
+    public event Action? UploadRequested;
+    public event Action? ExitRequested;
+    public event Action? HideRequested;
+    public event Action? ShowRequested;
+
+    public ObservableCollection<MetricColumnViewModel> Columns { get; } = [];
+
+    public IReadOnlyList<(string Key, string Label)> ThemeItems() => _theme.Themes;
+
+    [ObservableProperty] private ThemePalette palette = ThemeCatalog.Dark;
+    [ObservableProperty] private ImageSource? panelImage;
+    [ObservableProperty] private bool photoOn;
+    [ObservableProperty] private bool hasBattery;
+    [ObservableProperty] private bool hiddenForFullscreen;
+    [ObservableProperty] private bool collapsed;
+    [ObservableProperty] private bool autoStart;
+    [ObservableProperty] private bool fullscreenHide;
+    [ObservableProperty] private int refreshSeconds;
+    [ObservableProperty] private int photoIntervalIndex;
+    [ObservableProperty] private string uptimeText = "00:00:00";
+    [ObservableProperty] private double fit = 1;
+    [ObservableProperty] private double baseWidth = 500;
+    [ObservableProperty] private double baseHeight = 54;
+    [ObservableProperty] private Brush avatarTint = ThemeCatalog.Dark.DotOk;
+
+    // ==== 命令 ====
+    [RelayCommand]
+    private void OpenSettings() => OpenSettingsRequested?.Invoke();
+
+    [RelayCommand]
+    private void SetTheme(string key) => _theme.SetTheme(key);
+
+    [RelayCommand]
+    private void SetRefreshRate(int seconds)
+    {
+        if (seconds is not (1 or 2 or 5))
+        {
+            return;
+        }
+
+        RefreshSeconds = seconds;
+        _sampling.Interval = TimeSpan.FromSeconds(seconds);
+    }
+
+    [RelayCommand]
+    private void ToggleAutoStart()
+    {
+        bool enable = !AutoStart;
+        _autoStart.SetEnabled(enable);
+        AutoStart = _autoStart.IsEnabled;
+    }
+
+    [RelayCommand]
+    private void ToggleFullscreenHide()
+    {
+        FullscreenHide = !FullscreenHide;
+        _fullscreen.IsEnabled = FullscreenHide;
+        if (!FullscreenHide)
+        {
+            HiddenForFullscreen = false;
+            ShowRequested?.Invoke();
+        }
+    }
+
+    [RelayCommand]
+    private void TogglePhotoMode(bool enable)
+    {
+        if (enable && !_photo.HasPhotos)
+        {
+            UploadRequested?.Invoke();
+            if (!_photo.HasPhotos)
+            {
+                PhotoOn = false;
+                return;
+            }
+        }
+
+        if (enable)
+        {
+            _photo.SetEnabled(true);
+            _theme.LockDark();
+        }
+        else
+        {
+            _photo.SetEnabled(false);
+            _theme.RestoreUserTheme();
+        }
+
+        PhotoOn = _photo.Enabled;
+    }
+
+    [RelayCommand]
+    private void SetPhotoInterval(int seconds) => _photo.SetInterval(seconds);
+
+    [RelayCommand]
+    private void NextPhoto() => _photo.Next();
+
+    [RelayCommand]
+    private void UploadPhotos() => UploadRequested?.Invoke();
+
+    [RelayCommand]
+    private void OpenReport() => _error.Show();
+
+    [RelayCommand]
+    private void CollapseToTray()
+    {
+        Collapsed = true;
+        HideRequested?.Invoke();
+        _tray.Show();
+    }
+
+    [RelayCommand]
+    private void RestoreFromTray()
+    {
+        Collapsed = false;
+        HiddenForFullscreen = false;
+        _tray.Hide();
+        ShowRequested?.Invoke();
+    }
+
+    [RelayCommand]
+    private void Exit() => ExitRequested?.Invoke();
+
+    // ==== 内部实现 ====
+    private void OnSampleUpdated(object? sender, SampleUpdatedEventArgs args)
+        => _ui.InvokeAsync(() => ApplySnapshot(args.Snapshot));
+
+    private void BuildColumns()
+    {
+        Columns.Clear();
+        IEnumerable<(string Key, string Label, double Width)> columns = AppConstants.AllColumns
+            .Where(column => HasBattery || column.Key != "bat");
+        foreach ((string key, string label, double width) in columns)
+        {
+            MetricKind kind = key switch
+            {
+                "cpu" => MetricKind.Cpu,
+                "mem" => MetricKind.Memory,
+                "gpu" => MetricKind.Gpu,
+                "disk" => MetricKind.Disk,
+                "bat" => MetricKind.Battery,
+                _ => MetricKind.Network,
+            };
+            Columns.Add(new MetricColumnViewModel(kind, label, width));
+        }
+    }
+
+    private void ApplySnapshot(SampleSnapshot snapshot)
+    {
+        foreach (MetricColumnViewModel column in Columns)
+        {
+            switch (column.Kind)
+            {
+                case MetricKind.Cpu:
+                    column.Update(snapshot.CpuUsage, Formatting.Percent(snapshot.CpuUsage));
+                    break;
+                case MetricKind.Memory:
+                    column.Update(snapshot.MemoryUsage, Formatting.Percent(snapshot.MemoryUsage));
+                    break;
+                case MetricKind.Gpu:
+                    column.Update(snapshot.GpuUsage ?? 0,
+                        snapshot.GpuUsage is null ? "—" : Formatting.Percent(snapshot.GpuUsage.Value));
+                    break;
+                case MetricKind.Disk:
+                    column.Update(snapshot.DiskUsage, Formatting.Percent(snapshot.DiskUsage));
+                    break;
+                case MetricKind.Battery:
+                    column.Update((snapshot.BatteryPercent ?? 0) / 100.0,
+                        snapshot.BatteryPercent is null ? "—" : $"{snapshot.BatteryPercent:0}%");
+                    break;
+                case MetricKind.Network:
+                    column.Update(
+                        Math.Min(1, snapshot.NetworkBytesPerSecond / AppConstants.NetworkFullScale),
+                        Formatting.Speed(snapshot.NetworkBytesPerSecond));
+                    break;
+            }
+        }
+
+        UptimeText = Formatting.Uptime(snapshot.Uptime);
+        AvatarTint = snapshot.CpuUsage >= 0.85 ? Palette.DotHot
+            : snapshot.CpuUsage >= 0.65 ? Palette.DotWarn
+            : Palette.DotOk;
+    }
+
+    private void ApplyTheme()
+    {
+        Palette = _theme.Palette;
+        foreach (MetricColumnViewModel column in Columns)
+        {
+            column.ApplyPalette(Palette);
+        }
+    }
+
+    private void ApplyPhoto()
+    {
+        PhotoOn = _photo.Enabled;
+        PanelImage = PhotoOn ? _photo.CurrentImage : null;
+    }
+
+    private void OnConfigChanged()
+    {
+        PhotoIntervalIndex = _config.PhotoInterval switch
+        {
+            10 => 0,
+            60 => 2,
+            _ => 1,
+        };
+    }
+
+    private void UpdateScale()
+    {
+        double width = AppConstants.StripWidth(HasBattery);
+        _scale.Refresh(width);
+        Fit = _scale.Fit;
+        BaseWidth = width;
+        BaseHeight = AppConstants.StripHeight + AppConstants.MorphGrow + AppConstants.MorphWindowPad;
+    }
+
+    public void Dispose()
+    {
+        _sampling.SampleUpdated -= OnSampleUpdated;
+    }
+}
