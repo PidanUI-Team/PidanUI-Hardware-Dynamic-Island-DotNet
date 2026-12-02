@@ -26,6 +26,8 @@ public partial class App : Application
         WindowApi.InitializeDpi();
 
         ServiceCollection services = new();
+        // PhotoService / FullscreenDetector 的定时器必须绑定 UI 线程 Dispatcher。
+        services.AddSingleton(Dispatcher);
         services.AddSingleton<IConfigService, ConfigService>();
         services.AddSingleton<IScaleService, DpiScaleService>();
         services.AddSingleton<IThemeService, ThemeService>();
@@ -140,28 +142,35 @@ public partial class App : Application
 
             if (_reportWindow is null || !_reportWindow.IsLoaded)
             {
-                _reportViewModel = _services.GetRequiredService<ReportViewModel>();
-                _reportWindow = new ReportWindow(_reportViewModel);
-                _reportViewModel.CloseRequested += () => _reportWindow.Close();
-                _reportWindow.Closed += (_, _) =>
+                // ReportWindow 构造函数已订阅 CloseRequested；这里不再重复订阅，
+                // 否则窗口自身 Close() 触发 Closed 置空字段后，第二个处理器会空引用。
+                ReportViewModel viewModel = _services.GetRequiredService<ReportViewModel>();
+                ReportWindow window = new(viewModel);
+                _reportViewModel = viewModel;
+                _reportWindow = window;
+                window.Closed += (_, _) =>
                 {
-                    _reportWindow = null;
-                    _reportViewModel = null;
+                    if (ReferenceEquals(_reportWindow, window))
+                    {
+                        _reportWindow = null;
+                        _reportViewModel = null;
+                    }
                 };
             }
 
+            ReportWindow report = _reportWindow;
             _reportViewModel!.ReportText = text;
-            if (_reportWindow.IsVisible)
+            if (report.IsVisible)
             {
-                _reportWindow.Activate();
-                _reportWindow.Focus();
+                report.Activate();
+                report.Focus();
             }
             else
             {
-                _reportWindow.Show();
+                report.Show();
             }
 
-            _reportWindow.BeginTopmost();
+            report.BeginTopmost();
         });
     }
 

@@ -39,15 +39,15 @@
                 <TextBlock Text="主题" FontSize="11" Foreground="{Binding Palette.Muted}" />
                 <ComboBox Margin="0,4,0,0" Height="28"
                           ItemsSource="{Binding Themes}"
-                          DisplayMemberPath="Item2"
-                          SelectedIndex="{Binding SelectedThemeIndex}" />
+                          DisplayMemberPath="Label"
+                          SelectedIndex="{Binding SelectedThemeIndex, Mode=TwoWay}" />
             </StackPanel>
 
             <StackPanel Grid.Row="2" Margin="0,10,0,0">
                 <TextBlock Text="刷新频率" FontSize="11" Foreground="{Binding Palette.Muted}" />
                 <ComboBox Margin="0,4,0,0" Height="28"
                           ItemsSource="{Binding RefreshRates}"
-                          SelectedValue="{Binding RefreshSeconds}" />
+                          SelectedIndex="{Binding RefreshIndex, Mode=TwoWay}" />
             </StackPanel>
 
             <StackPanel Grid.Row="3" Margin="0,10,0,0" Orientation="Horizontal">
@@ -61,7 +61,7 @@
                 <TextBlock Text="轮换间隔" FontSize="11" Foreground="{Binding Palette.Muted}" />
                 <ComboBox Margin="0,4,0,0" Height="28"
                           ItemsSource="{Binding PhotoIntervals}"
-                          SelectedValue="{Binding PhotoIntervalIndex}" />
+                          SelectedIndex="{Binding PhotoIntervalIndex, Mode=TwoWay}" />
             </StackPanel>
 
             <Button Grid.Row="5" Margin="0,12,0,0" Height="30" Content="上传轮换图…"

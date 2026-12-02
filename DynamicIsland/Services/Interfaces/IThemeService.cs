@@ -8,7 +8,7 @@ public interface IThemeService
     string CurrentKey { get; }
     ThemePalette Palette { get; }
     bool IsLocked { get; }
-    IReadOnlyList<(string Key, string Label)> Themes { get; }
+    IReadOnlyList<ThemeOption> Themes { get; }
     event EventHandler? ThemeChanged;
     void SetTheme(string key);
     void LockDark();

@@ -23,14 +23,16 @@ internal sealed unsafe class PdhGpuProbe : IDisposable
 
             if (PdhApi.AddEnglishCounter(_query, CounterPath, 0, out _counter) != 0)
             {
-                PdhApi.CloseQuery(_query);
+                // 这是失败后的清理路径，关闭查询的返回码不影响后续降级逻辑。
+                _ = PdhApi.CloseQuery(_query);
                 _query = 0;
                 _counter = 0;
                 return;
             }
 
-            // 部分计数器需要两次采样才有值，初始化时先采一次基准。
-            PdhApi.CollectQueryData(_query);
+            // 部分计数器需要两次采样才有值，初始化时先采一次基准；
+            // 基准采样失败会在后续 tick 重试，因此这里显式忽略返回码。
+            _ = PdhApi.CollectQueryData(_query);
         }
         catch
         {
@@ -53,8 +55,7 @@ internal sealed unsafe class PdhGpuProbe : IDisposable
             }
 
             uint size = 0;
-            uint count = 0;
-            int rc = PdhApi.GetFormattedCounterArray(_counter, PdhFmtDouble, ref size, out count, null);
+            int rc = PdhApi.GetFormattedCounterArray(_counter, PdhFmtDouble, ref size, out uint count, null);
             if (rc != 0 && size == 0)
             {
                 return null;
@@ -126,7 +127,8 @@ internal sealed unsafe class PdhGpuProbe : IDisposable
         {
             try
             {
-                PdhApi.CloseQuery(_query);
+                // 退出清理路径：查询关闭失败也不改变生命周期结束的结果。
+                _ = PdhApi.CloseQuery(_query);
             }
             catch
             {

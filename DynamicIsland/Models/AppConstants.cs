@@ -47,11 +47,24 @@ public static class AppConstants
     /// <summary>按 Python 版 strip_width() 的口径计算总宽：无电池 500、有电池 596。</summary>
     public static double StripWidth(bool hasBattery)
     {
-        var columns = hasBattery
-            ? AllColumns
-            : AllColumns.Where(c => c.Key != "bat").ToArray();
+        var columns = ActiveColumns(hasBattery);
         return PadLeft + columns.Sum(c => c.Width)
              + ColumnGap * (columns.Length - 1)
              + ColumnGap + GearWidth + PadRight;
     }
+
+    /// <summary>
+    /// 每列等宽，并把列间距计入列宽，让指标之间的间隔完全一致；
+    /// 总宽仍与 StripWidth() 保持 500 / 596 DIP 不变。
+    /// </summary>
+    public static double ColumnWidth(bool hasBattery)
+    {
+        var columns = ActiveColumns(hasBattery);
+        return columns.Sum(c => c.Width) / columns.Length + ColumnGap;
+    }
+
+    private static (string Key, string Label, double Width)[] ActiveColumns(bool hasBattery)
+        => hasBattery
+            ? AllColumns
+            : AllColumns.Where(c => c.Key != "bat").ToArray();
 }

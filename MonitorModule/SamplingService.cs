@@ -14,7 +14,7 @@ namespace MonitorModule;
 [SupportedOSPlatform("windows")]
 public sealed class SamplingService : ISamplingService
 {
-    private readonly System.Threading.Lock _gate = new();
+    private readonly Lock _gate = new();
     private readonly SemaphoreSlim _collectGate = new(1, 1);
     private readonly PdhGpuProbe _gpuProbe = new();
     private readonly NvmlProbe _nvmlProbe = new();
@@ -214,7 +214,7 @@ public sealed class SamplingService : ISamplingService
             double cpu = ReadCpuUsage();
             double memory = ReadMemoryUsage();
             double disk = ReadDiskUsage();
-            (float? Battery, bool Charging) battery = ReadBattery();
+            var (battery, charging) = ReadBattery();
             double network = ReadNetworkRate();
 
             double? gpuUsage = null;
@@ -232,8 +232,8 @@ public sealed class SamplingService : ISamplingService
                 disk,
                 gpuUsage,
                 gpuTemperature,
-                battery.Battery,
-                battery.Charging,
+                battery,
+                charging,
                 network,
                 TimeSpan.FromMilliseconds(Environment.TickCount64),
                 _cpuName,
@@ -253,16 +253,16 @@ public sealed class SamplingService : ISamplingService
             return 0;
         }
 
-        var current = (idle.Value, kernel.Value + user.Value);
+        (ulong Idle, ulong Total) current = (idle.Value, kernel.Value + user.Value);
         var previous = _cpuPrevious;
-        _cpuPrevious = (current.Item1, current.Item2);
+        _cpuPrevious = current;
         if (previous is null)
         {
             return 0;
         }
 
-        ulong idleDelta = current.Item1 - Math.Min(previous.Value.Idle, current.Item1);
-        ulong totalDelta = current.Item2 - Math.Min(previous.Value.Total, current.Item2);
+        ulong idleDelta = current.Idle - Math.Min(previous.Value.Idle, current.Idle);
+        ulong totalDelta = current.Total - Math.Min(previous.Value.Total, current.Total);
         return totalDelta == 0 ? 0 : Math.Clamp(1.0 - (double)idleDelta / totalDelta, 0, 1);
     }
 

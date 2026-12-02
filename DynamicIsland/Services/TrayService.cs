@@ -54,18 +54,12 @@ public sealed class TrayService : ITrayService
 
     public void Show()
     {
-        if (_icon is not null)
-        {
-            _icon.Visibility = Visibility.Visible;
-        }
+        _icon?.Visibility = Visibility.Visible;
     }
 
     public void Hide()
     {
-        if (_icon is not null)
-        {
-            _icon.Visibility = Visibility.Collapsed;
-        }
+        _icon?.Visibility = Visibility.Collapsed;
     }
 
     public void Dispose()

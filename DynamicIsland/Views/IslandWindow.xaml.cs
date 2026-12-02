@@ -9,19 +9,17 @@ using DynamicIsland.ViewModels;
 
 namespace DynamicIsland.Views;
 
-/// <summary>主胶囊：透明置顶、矢量绘制、弹簧形变与右键菜单。</summary>
+/// <summary>主胶囊：透明置顶、矢量绘制、可拖动与右键菜单。</summary>
 public partial class IslandWindow : Window
 {
     private readonly IslandViewModel _viewModel;
     private readonly IFullscreenDetector _fullscreen;
     private nint _handle;
-    private double _morphX;
-    private double _morphVelocity;
     private double _pressX;
     private double _pressVelocity;
-    private bool _hovered;
     private bool _pressed;
     private double _lastFrameTime;
+    private bool _positioned;
 
     public IslandWindow(IslandViewModel viewModel, IFullscreenDetector fullscreen)
     {
@@ -42,10 +40,28 @@ public partial class IslandWindow : Window
         _viewModel.ShowRequested += Show;
 
         BuildContextMenu();
-        MouseEnter += (_, _) => _hovered = true;
-        MouseLeave += (_, _) => { _hovered = false; _pressed = false; };
         PreviewMouseLeftButtonDown += (_, _) => _pressed = true;
         PreviewMouseLeftButtonUp += (_, _) => _pressed = false;
+
+        // ==== 拖动 ====
+        // 齿轮按钮保留自己的点击命令，其余区域拖动整个窗口。
+        MouseLeftButtonDown += (sender, args) =>
+        {
+            DependencyObject? node = args.OriginalSource as DependencyObject;
+            while (node is not null && node is not Button)
+            {
+                node = VisualTreeHelper.GetParent(node);
+            }
+
+            if (node is Button)
+            {
+                return;
+            }
+
+            _pressed = false;
+            DragMove();
+        };
+        MouseLeave += (_, _) => _pressed = false;
 
         SourceInitialized += OnSourceInitialized;
         Loaded += (_, _) =>
@@ -74,33 +90,29 @@ public partial class IslandWindow : Window
     {
         double fit = _viewModel.Fit;
         Width = _viewModel.BaseWidth * fit;
-        Height = (AppConstants.StripHeight + AppConstants.MorphGrow + AppConstants.MorphWindowPad) * fit;
-        Left = (SystemParameters.PrimaryScreenWidth - Width) / 2;
-        Top = AppConstants.TopOffset * fit;
+        Height = (AppConstants.StripHeight + AppConstants.MorphWindowPad) * fit;
+        // 首次定位到顶部中央；之后用户拖动的位置不再被重算。
+        if (!_positioned)
+        {
+            Left = (SystemParameters.PrimaryScreenWidth - Width) / 2;
+            Top = AppConstants.TopOffset * fit;
+            _positioned = true;
+        }
+
         UpdateRegion(AppConstants.StripHeight);
     }
 
-    // ==== 弹簧积分 ====
-    // 与 Python 版相同的半隐式欧拉：每帧只改几何与变换，不重新生成位图。
+    // ==== 按下手感 ====
+    // 悬停形变已移除；这里只保留按下时内容轻微下沉，不改动窗口高度。
     private void OnRendering(object? sender, EventArgs e)
     {
         double now = ((RenderingEventArgs)e).RenderingTime.TotalSeconds;
         double dt = _lastFrameTime <= 0 ? 0.016 : Math.Clamp(now - _lastFrameTime, 0.008, 0.032);
         _lastFrameTime = now;
 
-        double morphTarget = _hovered ? 1 : 0;
-        _morphVelocity += ((morphTarget - _morphX) * AppConstants.SpringK - _morphVelocity * AppConstants.SpringD) * dt;
-        _morphX += _morphVelocity * dt;
-
         double pressTarget = _pressed ? 1 : 0;
         _pressVelocity += ((pressTarget - _pressX) * AppConstants.SpringK - _pressVelocity * AppConstants.SpringD) * dt;
         _pressX += _pressVelocity * dt;
-
-        if (Math.Abs(_morphX - morphTarget) < 0.004 && Math.Abs(_morphVelocity) < 0.04)
-        {
-            _morphX = morphTarget;
-            _morphVelocity = 0;
-        }
 
         if (Math.Abs(_pressX - pressTarget) < 0.004 && Math.Abs(_pressVelocity) < 0.04)
         {
@@ -108,13 +120,8 @@ public partial class IslandWindow : Window
             _pressVelocity = 0;
         }
 
-        double height = AppConstants.StripHeight
-                      + AppConstants.MorphGrow * Math.Clamp(_morphX, 0, 1.12);
-        OuterBorder.Height = height;
-        double offset = (height - AppConstants.StripHeight) / 2
-                      + AppConstants.PressDip * Math.Clamp(_pressX, 0, 1.1);
+        double offset = AppConstants.PressDip * Math.Clamp(_pressX, 0, 1.1);
         BodyGrid.RenderTransform = new TranslateTransform(0, offset);
-        UpdateRegion(height);
     }
 
     private void UpdateRegion(double visibleHeight)
@@ -151,9 +158,9 @@ public partial class IslandWindow : Window
         menu.Items.Add(new Separator());
 
         MenuItem themeMenu = new() { Header = "主题" };
-        foreach ((string key, string label) in _viewModel.ThemeItems())
+        foreach (ThemeOption option in _viewModel.ThemeItems())
         {
-            themeMenu.Items.Add(Menu(label, _viewModel.SetThemeCommand, key));
+            themeMenu.Items.Add(Menu(option.Label, _viewModel.SetThemeCommand, option.Key));
         }
         menu.Items.Add(themeMenu);
 

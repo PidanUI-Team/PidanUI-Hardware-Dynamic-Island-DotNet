@@ -70,7 +70,8 @@ internal sealed class NvmlProbe : IDisposable
 
         try
         {
-            NvmlApi.Shutdown();
+            // 卸载驱动的返回码不改变 Dispose 的结果；失败时驱动可能已自行卸载。
+            _ = NvmlApi.Shutdown();
         }
         catch
         {

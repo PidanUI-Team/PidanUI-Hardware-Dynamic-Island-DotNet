@@ -14,18 +14,42 @@ public sealed partial class SettingsViewModel : ObservableObject
     public SettingsViewModel(IslandViewModel island)
     {
         _island = island;
+        // ==== 共享状态同步 ====
+        // 面板与主窗共用 IslandViewModel，后台采样或右键操作后必须通知面板刷新。
         _island.PropertyChanged += (_, args) =>
         {
-            if (args.PropertyName == nameof(IslandViewModel.UptimeText))
+            switch (args.PropertyName)
             {
-                OnPropertyChanged(nameof(UptimeText));
+                case nameof(IslandViewModel.UptimeText):
+                    OnPropertyChanged(nameof(UptimeText));
+                    break;
+                case nameof(IslandViewModel.Palette):
+                    OnPropertyChanged(nameof(Palette));
+                    OnPropertyChanged(nameof(SelectedThemeIndex));
+                    break;
+                case nameof(IslandViewModel.RefreshSeconds):
+                    OnPropertyChanged(nameof(RefreshIndex));
+                    OnPropertyChanged(nameof(RefreshSeconds));
+                    break;
+                case nameof(IslandViewModel.PhotoIntervalIndex):
+                    OnPropertyChanged(nameof(PhotoIntervalIndex));
+                    break;
+                case nameof(IslandViewModel.PhotoOn):
+                    OnPropertyChanged(nameof(PhotoOn));
+                    break;
+                case nameof(IslandViewModel.AutoStart):
+                    OnPropertyChanged(nameof(AutoStart));
+                    break;
+                case nameof(IslandViewModel.FullscreenHide):
+                    OnPropertyChanged(nameof(FullscreenHide));
+                    break;
             }
         };
     }
 
     public event Action? CloseRequested;
 
-    public IReadOnlyList<(string Key, string Label)> Themes => _island.ThemeItems();
+    public IReadOnlyList<ThemeOption> Themes => _island.ThemeItems();
     public int[] RefreshRates => [1, 2, 5];
     public int[] PhotoIntervals => [10, 25, 60];
 
@@ -55,6 +79,24 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         get => _island.RefreshSeconds;
         set => SetRefreshRateCommand.Execute(value);
+    }
+
+    /// <summary>下拉框用索引绑定，避免 int 项与 SelectedValue 的类型不匹配。</summary>
+    public int RefreshIndex
+    {
+        get
+        {
+            int index = Array.IndexOf(RefreshRates, _island.RefreshSeconds);
+            return index < 0 ? 0 : index;
+        }
+        set
+        {
+            int[] rates = RefreshRates;
+            if (value >= 0 && value < rates.Length)
+            {
+                SetRefreshRateCommand.Execute(rates[value]);
+            }
+        }
     }
 
     public int PhotoIntervalIndex

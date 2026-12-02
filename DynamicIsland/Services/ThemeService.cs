@@ -20,8 +20,8 @@ public sealed class ThemeService(IConfigService config) : IThemeService
 
     public bool IsLocked => _locked;
 
-    public IReadOnlyList<(string Key, string Label)> Themes { get; } =
-        ThemeCatalog.Keys.Select(key => (key, ThemeCatalog.Get(key).Label)).ToArray();
+    public IReadOnlyList<ThemeOption> Themes { get; } =
+        ThemeCatalog.Keys.Select(key => new ThemeOption(key, ThemeCatalog.Get(key).Label)).ToArray();
 
     public void SetTheme(string key)
     {

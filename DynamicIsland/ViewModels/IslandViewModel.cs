@@ -96,7 +96,7 @@ public sealed partial class IslandViewModel : ObservableObject
 
     public ObservableCollection<MetricColumnViewModel> Columns { get; } = [];
 
-    public IReadOnlyList<(string Key, string Label)> ThemeItems() => _theme.Themes;
+    public IReadOnlyList<ThemeOption> ThemeItems() => _theme.Themes;
 
     [ObservableProperty] private ThemePalette palette = ThemeCatalog.Dark;
     [ObservableProperty] private ImageSource? panelImage;
@@ -219,9 +219,11 @@ public sealed partial class IslandViewModel : ObservableObject
     private void BuildColumns()
     {
         Columns.Clear();
+        // 等宽列 + 计入列宽的间距，保证相邻指标间隔一致，总宽仍为 500 / 596 DIP。
+        double uniformWidth = AppConstants.ColumnWidth(HasBattery);
         IEnumerable<(string Key, string Label, double Width)> columns = AppConstants.AllColumns
             .Where(column => HasBattery || column.Key != "bat");
-        foreach ((string key, string label, double width) in columns)
+        foreach ((string key, string label, _) in columns)
         {
             MetricKind kind = key switch
             {
@@ -232,7 +234,7 @@ public sealed partial class IslandViewModel : ObservableObject
                 "bat" => MetricKind.Battery,
                 _ => MetricKind.Network,
             };
-            Columns.Add(new MetricColumnViewModel(kind, label, width));
+            Columns.Add(new MetricColumnViewModel(kind, label, uniformWidth));
         }
     }
 

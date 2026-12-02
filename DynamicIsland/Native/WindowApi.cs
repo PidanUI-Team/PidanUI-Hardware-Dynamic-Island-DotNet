@@ -38,6 +38,9 @@ internal static partial class WindowApi
     [UnmanagedCallConv(CallConvs = [typeof(CallConvStdcall)])]
     internal static partial int SetProcessDpiAwareness(int awareness);
 
+    // ==== 为什么这里保留 DllImport ====
+    // 源生成器不支持 StringBuilder 输出参数；
+    // GetClassNameW 需要用 StringBuilder 接收 UTF-16 类名，因此不能迁移。
     [DllImport("user32.dll", EntryPoint = "GetClassNameW", CharSet = CharSet.Unicode, SetLastError = true)]
     internal static extern int GetClassName(nint window, [Out] StringBuilder className, int maxCount);
 
@@ -83,7 +86,13 @@ internal static partial class WindowApi
             }
 
             StringBuilder name = new(256);
-            GetClassName(foreground, name, name.Capacity);
+            int length = GetClassName(foreground, name, name.Capacity);
+            if (length == 0)
+            {
+                // 取不到类名时保守按非全屏处理，避免误隐藏胶囊。
+                return false;
+            }
+
             if (DesktopClasses.Contains(name.ToString()))
             {
                 return false;
@@ -111,7 +120,8 @@ internal static partial class WindowApi
         {
             if (SetProcessDpiAwareness(2) != 0)
             {
-                SetProcessDpiAware();
+                // PerMonitorV2 不可用时退回进程级 DPI 感知，返回码不影响后续取值。
+                _ = SetProcessDpiAware();
             }
         }
         catch

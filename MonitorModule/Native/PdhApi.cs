@@ -24,6 +24,10 @@ internal static partial class PdhApi
     [UnmanagedCallConv(CallConvs = [typeof(CallConvStdcall)])]
     internal static partial int CollectQueryData(nint query);
 
+    // ==== 为什么这里保留 DllImport ====
+    // SYSLIB1054 建议改用 LibraryImport，但源生成器不支持用 SizeParamIndex 指向的
+    // 运行时变长缓冲；这个函数必须靠两段式调用分配 byte[]，所以无法迁移。
+#pragma warning disable SYSLIB1054
     [DllImport("pdh.dll", EntryPoint = "PdhGetFormattedCounterArrayW", CharSet = CharSet.Unicode)]
     internal static extern int GetFormattedCounterArray(
         nint counter,
@@ -31,6 +35,7 @@ internal static partial class PdhApi
         ref uint bufferSize,
         out uint itemCount,
         [Out, MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 2)] byte[]? buffer);
+#pragma warning restore SYSLIB1054
 
     // CStatus 在数据联合之前，8 字节对齐使联合从偏移 8 开始，整体 16 字节。
     [StructLayout(LayoutKind.Explicit, Size = 16)]

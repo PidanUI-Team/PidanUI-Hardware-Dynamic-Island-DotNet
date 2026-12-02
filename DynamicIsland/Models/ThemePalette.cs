@@ -66,9 +66,10 @@ public sealed class ThemePalette(
 
     /// <summary>六列强调色，键与 MonitorModule.Models.MetricKind 对应。</summary>
     public IReadOnlyDictionary<MetricKind, Brush> Accents { get; } = accents
-        .ToDictionary(pair => pair.Key, pair => Brushed(pair.Value));
+        .ToDictionary(pair => pair.Key, pair => (Brush)Brushed(pair.Value));
 
-    private static Brush Brushed(string hex)
+    // 返回具体类型，避免调用方多一次 Brush 虚调用；对外属性仍保持 Brush 抽象。
+    private static SolidColorBrush Brushed(string hex)
     {
         var brush = (SolidColorBrush)new BrushConverter().ConvertFromString(hex)!;
         brush.Freeze();
