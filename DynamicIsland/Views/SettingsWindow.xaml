@@ -24,6 +24,7 @@
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
 
@@ -72,18 +73,23 @@
                           Foreground="{Binding Palette.Text}" />
                 <CheckBox Content="全屏时自动隐藏" IsChecked="{Binding FullscreenHide}"
                           Margin="0,6,0,0" Foreground="{Binding Palette.Text}" />
+                <CheckBox Content="置顶灵动岛" IsChecked="{Binding IsTopmost}"
+                          Margin="0,6,0,0" Foreground="{Binding Palette.Text}" />
             </StackPanel>
 
             <Button Grid.Row="7" Margin="0,14,0,0" Height="30" Content="收起为托盘图标"
                     Command="{Binding CollapseToTrayCommand}" />
 
-            <Button Grid.Row="8" Margin="0,8,0,0" Height="30" Content="退出灵动岛"
+            <Button Grid.Row="8" Margin="0,8,0,0" Height="30" Content="访问项目仓库"
+                    Command="{Binding OpenRepositoryCommand}" />
+
+            <Button Grid.Row="9" Margin="0,8,0,0" Height="30" Content="退出灵动岛"
                     Command="{Binding ExitCommand}"
                     Background="{Binding Palette.DangerBg}"
                     Foreground="{Binding Palette.DangerText}"
                     BorderBrush="{Binding Palette.DangerStroke}" />
 
-            <TextBlock Grid.Row="9" VerticalAlignment="Bottom" HorizontalAlignment="Center"
+            <TextBlock Grid.Row="10" VerticalAlignment="Bottom" HorizontalAlignment="Center"
                        Text="{Binding UptimeText, StringFormat=已运行 {0}}"
                        Foreground="{Binding Palette.Muted}" FontSize="10" />
         </Grid>

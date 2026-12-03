@@ -40,20 +40,18 @@ public partial class IslandWindow : Window
         _viewModel.ShowRequested += Show;
 
         BuildContextMenu();
-        PreviewMouseLeftButtonDown += (_, _) => _pressed = true;
+        // 按住齿轮按钮时不做下沉反馈，避免与设置面板的打开动作叠加。
+        PreviewMouseLeftButtonDown += (_, args) =>
+        {
+            _pressed = !IsButtonSource(args.OriginalSource as DependencyObject);
+        };
         PreviewMouseLeftButtonUp += (_, _) => _pressed = false;
 
         // ==== 拖动 ====
         // 齿轮按钮保留自己的点击命令，其余区域拖动整个窗口。
-        MouseLeftButtonDown += (sender, args) =>
+        MouseLeftButtonDown += (_, args) =>
         {
-            DependencyObject? node = args.OriginalSource as DependencyObject;
-            while (node is not null && node is not Button)
-            {
-                node = VisualTreeHelper.GetParent(node);
-            }
-
-            if (node is Button)
+            if (IsButtonSource(args.OriginalSource as DependencyObject))
             {
                 return;
             }
@@ -83,6 +81,10 @@ public partial class IslandWindow : Window
         if (e.PropertyName is nameof(IslandViewModel.Fit) or nameof(IslandViewModel.BaseWidth))
         {
             Dispatcher.InvokeAsync(ApplyGeometry);
+        }
+        else if (e.PropertyName == nameof(IslandViewModel.IsTopmost))
+        {
+            Topmost = _viewModel.IsTopmost;
         }
     }
 
@@ -151,10 +153,13 @@ public partial class IslandWindow : Window
     private void BuildContextMenu()
     {
         ContextMenu menu = new() { DataContext = _viewModel };
-        menu.Items.Add(new MenuItem { Header = "刷新频率", IsEnabled = false });
-        menu.Items.Add(Menu("1 秒", _viewModel.SetRefreshRateCommand, 1));
-        menu.Items.Add(Menu("2 秒", _viewModel.SetRefreshRateCommand, 2));
-        menu.Items.Add(Menu("5 秒", _viewModel.SetRefreshRateCommand, 5));
+
+        // 刷新频率改为折叠菜单，避免主菜单项过多。
+        MenuItem refreshMenu = new() { Header = "刷新频率" };
+        refreshMenu.Items.Add(Menu("1 秒", _viewModel.SetRefreshRateCommand, 1));
+        refreshMenu.Items.Add(Menu("2 秒", _viewModel.SetRefreshRateCommand, 2));
+        refreshMenu.Items.Add(Menu("5 秒", _viewModel.SetRefreshRateCommand, 5));
+        menu.Items.Add(refreshMenu);
         menu.Items.Add(new Separator());
 
         MenuItem themeMenu = new() { Header = "主题" };
@@ -203,6 +208,16 @@ public partial class IslandWindow : Window
                 args.Handled = true;
             }
         };
+    }
+
+    private static bool IsButtonSource(DependencyObject? source)
+    {
+        while (source is not null && source is not Button)
+        {
+            source = VisualTreeHelper.GetParent(source);
+        }
+
+        return source is Button;
     }
 
     private static MenuItem Menu(string header, System.Windows.Input.ICommand command, object? parameter = null)

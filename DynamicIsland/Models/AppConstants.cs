@@ -29,6 +29,7 @@ public static class AppConstants
     public const double NetworkFullScale = 10 * 1024 * 1024;
 
     public const string FeedbackUrl = "https://eggyui.mysxl.cn";
+    public const string RepositoryUrl = "https://github.com/PidanUI-Team/PidanUI-Hardware-Dynamic-Island-DotNet";
     public const string ConfigFolder = "LINDONG-EGGY";
     public const string ConfigFile = "config.json";
     public const string PhotoFolder = "carousel";

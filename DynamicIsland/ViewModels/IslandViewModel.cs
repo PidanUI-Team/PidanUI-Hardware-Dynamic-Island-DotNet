@@ -112,7 +112,7 @@ public sealed partial class IslandViewModel : ObservableObject
     [ObservableProperty] private double fit = 1;
     [ObservableProperty] private double baseWidth = 500;
     [ObservableProperty] private double baseHeight = 54;
-    [ObservableProperty] private Brush avatarTint = ThemeCatalog.Dark.DotOk;
+    [ObservableProperty] private bool isTopmost = true;
 
     // ==== 命令 ====
     [RelayCommand]
@@ -270,9 +270,6 @@ public sealed partial class IslandViewModel : ObservableObject
         }
 
         UptimeText = Formatting.Uptime(snapshot.Uptime);
-        AvatarTint = snapshot.CpuUsage >= 0.85 ? Palette.DotHot
-            : snapshot.CpuUsage >= 0.65 ? Palette.DotWarn
-            : Palette.DotOk;
     }
 
     private void ApplyTheme()
