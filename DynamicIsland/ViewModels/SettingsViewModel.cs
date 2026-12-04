@@ -59,6 +59,7 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     public ThemePalette Palette => _island.Palette;
     public string UptimeText => _island.UptimeText;
+    public string ProgramVersion => AppConstants.ProgramVersion;
 
     public int SelectedThemeIndex
     {
