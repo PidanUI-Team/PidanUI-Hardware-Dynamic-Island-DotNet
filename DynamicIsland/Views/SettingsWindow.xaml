@@ -24,16 +24,12 @@
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
 
-            <Grid Grid.Row="0">
-                <TextBlock Text="设置" FontSize="15" FontWeight="SemiBold"
-                           Foreground="{Binding Palette.Text}" VerticalAlignment="Center" />
-                <Button Content="×" Width="28" Height="28" HorizontalAlignment="Right"
-                        Command="{Binding CloseCommand}" Background="Transparent"
-                        BorderThickness="0" Foreground="{Binding Palette.Muted}" Cursor="Hand" />
-            </Grid>
+            <TextBlock Grid.Row="0" Text="设置" FontSize="15" FontWeight="SemiBold"
+                       Foreground="{Binding Palette.Text}" VerticalAlignment="Center" />
 
             <StackPanel Grid.Row="1" Margin="0,8,0,0">
                 <TextBlock Text="主题" FontSize="11" Foreground="{Binding Palette.Muted}" />
@@ -72,19 +68,24 @@
                           Foreground="{Binding Palette.Text}" />
                 <CheckBox Content="全屏时自动隐藏" IsChecked="{Binding FullscreenHide}"
                           Margin="0,6,0,0" Foreground="{Binding Palette.Text}" />
+                <CheckBox Content="置顶灵动岛" IsChecked="{Binding IsTopmost}"
+                          Margin="0,6,0,0" Foreground="{Binding Palette.Text}" />
             </StackPanel>
 
             <Button Grid.Row="7" Margin="0,14,0,0" Height="30" Content="收起为托盘图标"
                     Command="{Binding CollapseToTrayCommand}" />
 
-            <Button Grid.Row="8" Margin="0,8,0,0" Height="30" Content="退出灵动岛"
+            <Button Grid.Row="8" Margin="0,8,0,0" Height="30" Content="访问项目仓库"
+                    Command="{Binding OpenRepositoryCommand}" />
+
+            <Button Grid.Row="9" Margin="0,8,0,0" Height="30" Content="退出灵动岛"
                     Command="{Binding ExitCommand}"
                     Background="{Binding Palette.DangerBg}"
                     Foreground="{Binding Palette.DangerText}"
                     BorderBrush="{Binding Palette.DangerStroke}" />
 
-            <TextBlock Grid.Row="9" VerticalAlignment="Bottom" HorizontalAlignment="Center"
-                       Text="{Binding UptimeText, StringFormat=已运行 {0}}"
+            <TextBlock Grid.Row="10" VerticalAlignment="Bottom" HorizontalAlignment="Center"
+                       Text="{Binding ProgramVersion, StringFormat=版本 {0}}"
                        Foreground="{Binding Palette.Muted}" FontSize="10" />
         </Grid>
     </Border>

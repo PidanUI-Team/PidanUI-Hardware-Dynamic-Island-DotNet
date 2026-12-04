@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Windows.Input;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -20,9 +21,6 @@ public sealed partial class SettingsViewModel : ObservableObject
         {
             switch (args.PropertyName)
             {
-                case nameof(IslandViewModel.UptimeText):
-                    OnPropertyChanged(nameof(UptimeText));
-                    break;
                 case nameof(IslandViewModel.Palette):
                     OnPropertyChanged(nameof(Palette));
                     OnPropertyChanged(nameof(SelectedThemeIndex));
@@ -43,6 +41,9 @@ public sealed partial class SettingsViewModel : ObservableObject
                 case nameof(IslandViewModel.FullscreenHide):
                     OnPropertyChanged(nameof(FullscreenHide));
                     break;
+                case nameof(IslandViewModel.IsTopmost):
+                    OnPropertyChanged(nameof(IsTopmost));
+                    break;
             }
         };
     }
@@ -54,7 +55,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     public int[] PhotoIntervals => [10, 25, 60];
 
     public ThemePalette Palette => _island.Palette;
-    public string UptimeText => _island.UptimeText;
+    public string ProgramVersion => AppConstants.ProgramVersion;
 
     public int SelectedThemeIndex
     {
@@ -142,6 +143,13 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
     }
 
+    /// <summary>控制主胶囊窗口的 Topmost 状态，直接同步到共享 VM。</summary>
+    public bool IsTopmost
+    {
+        get => _island.IsTopmost;
+        set => _island.IsTopmost = value;
+    }
+
     public ICommand SetThemeCommand => _island.SetThemeCommand;
     public ICommand SetRefreshRateCommand => _island.SetRefreshRateCommand;
     public ICommand SetPhotoIntervalCommand => _island.SetPhotoIntervalCommand;
@@ -151,6 +159,19 @@ public sealed partial class SettingsViewModel : ObservableObject
     public ICommand UploadPhotosCommand => _island.UploadPhotosCommand;
     public ICommand CollapseToTrayCommand => _island.CollapseToTrayCommand;
     public ICommand ExitCommand => _island.ExitCommand;
+
+    [RelayCommand]
+    private void OpenRepository()
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(AppConstants.RepositoryUrl) { UseShellExecute = true });
+        }
+        catch
+        {
+            // 浏览器不可用时静默失败，不影响设置面板。
+        }
+    }
 
     [RelayCommand]
     private void Close() => CloseRequested?.Invoke();

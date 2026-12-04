@@ -28,8 +28,12 @@ public static class AppConstants
     public const int DefaultPhotoInterval = 25;
     public const double NetworkFullScale = 10 * 1024 * 1024;
 
+    /// <summary>面向用户展示的程序版本，与 AssemblyInfo 中的二进制版本分开维护。</summary>
+    public const string ProgramVersion = "1.0-rc1";
+
     public const string FeedbackUrl = "https://eggyui.mysxl.cn";
-    public const string ConfigFolder = "LINDONG-EGGY";
+    public const string RepositoryUrl = "https://github.com/PidanUI-Team/PidanUI-Hardware-Dynamic-Island-DotNet";
+    public const string ConfigFolder = "config";
     public const string ConfigFile = "config.json";
     public const string PhotoFolder = "carousel";
 

@@ -108,11 +108,10 @@ public sealed partial class IslandViewModel : ObservableObject
     [ObservableProperty] private bool fullscreenHide;
     [ObservableProperty] private int refreshSeconds;
     [ObservableProperty] private int photoIntervalIndex;
-    [ObservableProperty] private string uptimeText = "00:00:00";
     [ObservableProperty] private double fit = 1;
     [ObservableProperty] private double baseWidth = 500;
     [ObservableProperty] private double baseHeight = 54;
-    [ObservableProperty] private Brush avatarTint = ThemeCatalog.Dark.DotOk;
+    [ObservableProperty] private bool isTopmost = true;
 
     // ==== 命令 ====
     [RelayCommand]
@@ -269,10 +268,6 @@ public sealed partial class IslandViewModel : ObservableObject
             }
         }
 
-        UptimeText = Formatting.Uptime(snapshot.Uptime);
-        AvatarTint = snapshot.CpuUsage >= 0.85 ? Palette.DotHot
-            : snapshot.CpuUsage >= 0.65 ? Palette.DotWarn
-            : Palette.DotOk;
     }
 
     private void ApplyTheme()
