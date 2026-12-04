@@ -21,9 +21,6 @@ public sealed partial class SettingsViewModel : ObservableObject
         {
             switch (args.PropertyName)
             {
-                case nameof(IslandViewModel.UptimeText):
-                    OnPropertyChanged(nameof(UptimeText));
-                    break;
                 case nameof(IslandViewModel.Palette):
                     OnPropertyChanged(nameof(Palette));
                     OnPropertyChanged(nameof(SelectedThemeIndex));
@@ -58,7 +55,6 @@ public sealed partial class SettingsViewModel : ObservableObject
     public int[] PhotoIntervals => [10, 25, 60];
 
     public ThemePalette Palette => _island.Palette;
-    public string UptimeText => _island.UptimeText;
     public string ProgramVersion => AppConstants.ProgramVersion;
 
     public int SelectedThemeIndex

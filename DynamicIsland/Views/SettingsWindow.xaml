@@ -84,14 +84,9 @@
                     Foreground="{Binding Palette.DangerText}"
                     BorderBrush="{Binding Palette.DangerStroke}" />
 
-            <StackPanel Grid.Row="10" VerticalAlignment="Bottom" HorizontalAlignment="Center">
-                <TextBlock Text="{Binding UptimeText, StringFormat=已运行 {0}}"
-                           Foreground="{Binding Palette.Muted}" FontSize="10"
-                           HorizontalAlignment="Center" />
-                <TextBlock Text="{Binding ProgramVersion, StringFormat=版本 {0}}"
-                           Foreground="{Binding Palette.Muted}" FontSize="10"
-                           HorizontalAlignment="Center" Margin="0,2,0,0" />
-            </StackPanel>
+            <TextBlock Grid.Row="10" VerticalAlignment="Bottom" HorizontalAlignment="Center"
+                       Text="{Binding ProgramVersion, StringFormat=版本 {0}}"
+                       Foreground="{Binding Palette.Muted}" FontSize="10" />
         </Grid>
     </Border>
 </Window>
