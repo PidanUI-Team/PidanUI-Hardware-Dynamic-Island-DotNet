@@ -369,5 +369,5 @@ FodyWeavers.xsd
 .workbuddy/
 
 # 用户轮播图（运行时外部目录，不入库）
-carousel/*.png
-!carousel/.gitkeep
+DynamicIsland/carousel/*.png
+!DynamicIsland/carousel/.gitkeep
