@@ -62,9 +62,11 @@ public partial class IslandWindow : Window
         MouseLeave += (_, _) => _pressed = false;
 
         SourceInitialized += OnSourceInitialized;
+        InnerGrid.SizeChanged += (_, _) => UpdateInnerClip();
         Loaded += (_, _) =>
         {
             ApplyGeometry();
+            UpdateInnerClip();
             CompositionTarget.Rendering += OnRendering;
         };
         Unloaded += (_, _) => CompositionTarget.Rendering -= OnRendering;
@@ -124,6 +126,24 @@ public partial class IslandWindow : Window
 
         double offset = AppConstants.PressDip * Math.Clamp(_pressX, 0, 1.1);
         BodyGrid.RenderTransform = new TranslateTransform(0, offset);
+    }
+
+    // ==== 轮换图圆角 ====
+    // Border.ClipToBounds 只按矩形裁剪；给内层内容显式加圆角几何体，
+    // 保证轮换图与压暗层不会露出方角，也不会盖住主题描边。
+    private void UpdateInnerClip()
+    {
+        if (InnerGrid.ActualWidth <= 0 || InnerGrid.ActualHeight <= 0)
+        {
+            return;
+        }
+
+        // 内容区在描边内侧，圆角半径要扣掉描边宽度才能贴边。
+        double radius = Math.Max(0, InnerBorder.CornerRadius.TopLeft - InnerBorder.BorderThickness.Left);
+        InnerGrid.Clip = new RectangleGeometry(
+            new Rect(0, 0, InnerGrid.ActualWidth, InnerGrid.ActualHeight),
+            radius,
+            radius);
     }
 
     private void UpdateRegion(double visibleHeight)

@@ -66,14 +66,16 @@
                     ClipToBounds="True">
                 <Grid x:Name="InnerGrid">
                     <Image x:Name="PhotoLayer"
+                           Panel.ZIndex="0"
                            Source="{Binding PanelImage}"
                            Stretch="UniformToFill"
                            Visibility="{Binding PhotoOn, Converter={StaticResource BoolToVisibility}}" />
                     <Rectangle x:Name="ScrimLayer"
+                               Panel.ZIndex="1"
                                Fill="{StaticResource PhotoScrim}"
                                Visibility="{Binding PhotoOn, Converter={StaticResource BoolToVisibility}}" />
 
-                    <Grid x:Name="BodyGrid">
+                    <Grid x:Name="BodyGrid" Panel.ZIndex="2">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="80" />
                             <ColumnDefinition Width="*" />

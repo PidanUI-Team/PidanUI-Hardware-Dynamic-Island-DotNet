@@ -28,13 +28,8 @@
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
 
-            <Grid Grid.Row="0">
-                <TextBlock Text="设置" FontSize="15" FontWeight="SemiBold"
-                           Foreground="{Binding Palette.Text}" VerticalAlignment="Center" />
-                <Button Content="×" Width="28" Height="28" HorizontalAlignment="Right"
-                        Command="{Binding CloseCommand}" Background="Transparent"
-                        BorderThickness="0" Foreground="{Binding Palette.Muted}" Cursor="Hand" />
-            </Grid>
+            <TextBlock Grid.Row="0" Text="设置" FontSize="15" FontWeight="SemiBold"
+                       Foreground="{Binding Palette.Text}" VerticalAlignment="Center" />
 
             <StackPanel Grid.Row="1" Margin="0,8,0,0">
                 <TextBlock Text="主题" FontSize="11" Foreground="{Binding Palette.Muted}" />
