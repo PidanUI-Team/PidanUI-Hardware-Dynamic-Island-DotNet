@@ -38,6 +38,17 @@ dotnet publish DynamicIsland/DynamicIsland.csproj -c Release -r win-x64 --self-c
 - 轮播图：程序目录旁外部 `carousel/*.png`，按 556:44 居中裁剪并输出 1200px 宽 PNG，不随程序打包。
 - 反馈地址：https://eggyui.mysxl.cn
 
+## 版本与升级
+
+版本号在两个项目的 `AssemblyInfo.cs` 中集中维护：
+
+```csharp
+[assembly: AssemblyVersion("1.0.*")]
+[assembly: AssemblyFileVersion("1.0.*")]
+```
+
+`1.0.*` 由编译器按构建时间填充 Build / Revision，便于升级识别。两个 csproj 已关闭 SDK 对应的版本属性自动生成并禁用确定性构建；如需发布固定版本，把 `*` 换成具体数字即可。
+
 ## 已知限制
 
 多显示器仅按主屏计算；独占全屏游戏可能压过置顶；NVML 温度仅 NVIDIA 可用，PDH 计数器缺失时 GPU 利用率静默降级。
