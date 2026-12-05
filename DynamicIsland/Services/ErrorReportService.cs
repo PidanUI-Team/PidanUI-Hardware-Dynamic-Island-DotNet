@@ -41,7 +41,7 @@ public sealed class ErrorReportService(IDeviceInfoService deviceInfo) : IErrorRe
         sb.AppendLine($"时间：{DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)}");
         sb.AppendLine($"系统：{Environment.OSVersion} / {(Environment.Is64BitOperatingSystem ? "x64" : "x86")}");
         sb.AppendLine($"CPU：{deviceInfo.CpuName}");
-        sb.AppendLine($"GPU：{deviceInfo.GpuName}");
+        sb.AppendLine($"GPU：{(deviceInfo.GpuNames.Count > 0 ? string.Join(" / ", deviceInfo.GpuNames) : "unknown")}");
         sb.AppendLine($".NET：{Environment.Version}");
         sb.AppendLine($"程序目录：{AppContext.BaseDirectory}");
         sb.AppendLine($"反馈地址：{AppConstants.FeedbackUrl}");
