@@ -209,6 +209,8 @@ public partial class IslandWindow : Window
         menu.Items.Add(new Separator());
 
         MenuItem themeMenu = new() { Header = "主题" };
+        themeMenu.SetBinding(MenuItem.IsEnabledProperty,
+            new System.Windows.Data.Binding(nameof(IslandViewModel.CanChangeTheme)));
         foreach (ThemeOption option in _viewModel.ThemeItems())
         {
             themeMenu.Items.Add(Menu(option.Label, _viewModel.SetThemeCommand, option.Key));

@@ -97,6 +97,11 @@ public sealed partial class IslandViewModel : ObservableObject
 
     public IReadOnlyList<ThemeOption> ThemeItems() => _theme.Themes;
 
+    /// <summary>轮换图模式锁定深色，此时不允许切换主题。</summary>
+    public bool CanChangeTheme => !PhotoOn;
+
+    partial void OnPhotoOnChanged(bool value) => OnPropertyChanged(nameof(CanChangeTheme));
+
     [ObservableProperty] private ThemePalette palette = ThemeCatalog.Dark;
     [ObservableProperty] private ImageSource? panelImage;
     [ObservableProperty] private bool photoOn;
@@ -129,7 +134,15 @@ public sealed partial class IslandViewModel : ObservableObject
     private void OpenSettings() => OpenSettingsRequested?.Invoke();
 
     [RelayCommand]
-    private void SetTheme(string key) => _theme.SetTheme(key);
+    private void SetTheme(string key)
+    {
+        if (PhotoOn)
+        {
+            return;
+        }
+
+        _theme.SetTheme(key);
+    }
 
     [RelayCommand]
     private void SetRefreshRate(int seconds)

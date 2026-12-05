@@ -34,6 +34,7 @@ public sealed partial class SettingsViewModel : ObservableObject
                     break;
                 case nameof(IslandViewModel.PhotoOn):
                     OnPropertyChanged(nameof(PhotoOn));
+                    OnPropertyChanged(nameof(CanChangeTheme));
                     break;
                 case nameof(IslandViewModel.AutoStart):
                     OnPropertyChanged(nameof(AutoStart));
@@ -124,6 +125,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         get => _island.PhotoOn;
         set => TogglePhotoModeCommand.Execute(value);
     }
+
+    public bool CanChangeTheme => _island.CanChangeTheme;
 
     public bool AutoStart
     {

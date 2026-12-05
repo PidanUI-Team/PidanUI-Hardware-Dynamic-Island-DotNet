@@ -71,7 +71,8 @@ public sealed class TrayService : ITrayService
         {
             if (_icon is not null && _tooltipText is not null)
             {
-                _icon.ToolTipText = _tooltipText();
+                // 标题在上、快照摘要在下；提示弹出时只取一次。
+                _icon.ToolTipText = $"灵动岛 · 硬件状态{Environment.NewLine}{_tooltipText()}";
             }
         };
     }

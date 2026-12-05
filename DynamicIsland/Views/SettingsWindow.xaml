@@ -36,7 +36,8 @@
                 <ComboBox Margin="0,4,0,0" Height="28"
                           ItemsSource="{Binding Themes}"
                           DisplayMemberPath="Label"
-                          SelectedIndex="{Binding SelectedThemeIndex, Mode=TwoWay}" />
+                          SelectedIndex="{Binding SelectedThemeIndex, Mode=TwoWay}"
+                          IsEnabled="{Binding CanChangeTheme}" />
             </StackPanel>
 
             <StackPanel Grid.Row="2" Margin="0,10,0,0">
