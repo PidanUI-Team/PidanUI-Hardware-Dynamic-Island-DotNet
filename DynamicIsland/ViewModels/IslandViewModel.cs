@@ -229,8 +229,15 @@ public sealed partial class IslandViewModel : ObservableObject
     private void RestoreFromTray()
     {
         Collapsed = false;
-        HiddenForFullscreen = false;
         _tray.Hide();
+        if (_fullscreen.IsFullscreen)
+        {
+            // 仍处于全屏时保持隐藏，避免胶囊弹回全屏上层；退出全屏后由检测器恢复。
+            HiddenForFullscreen = true;
+            return;
+        }
+
+        HiddenForFullscreen = false;
         ShowRequested?.Invoke();
     }
 

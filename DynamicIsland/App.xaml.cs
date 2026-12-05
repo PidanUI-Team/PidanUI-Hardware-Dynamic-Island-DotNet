@@ -265,7 +265,7 @@ public partial class App : Application
                 }
                 catch
                 {
-                    return;
+                    // 意外异常只跳过本次，不终止监听循环，下个激活请求仍会处理。
                 }
             }
         });
@@ -278,7 +278,13 @@ public partial class App : Application
             return;
         }
 
-        if (!_islandWindow.IsVisible || _viewModel.Collapsed || _viewModel.HiddenForFullscreen)
+        if (_viewModel.HiddenForFullscreen)
+        {
+            // 全屏隐藏中：保持隐藏，不打断前台应用，退出全屏后自动恢复。
+            return;
+        }
+
+        if (!_islandWindow.IsVisible || _viewModel.Collapsed)
         {
             _viewModel.RestoreFromTrayCommand.Execute(null);
             WindowApi.BringToFront(new WindowInteropHelper(_islandWindow).EnsureHandle());
@@ -379,7 +385,7 @@ public partial class App : Application
                 return;
             }
 
-            if (_reportWindow is null || !_reportWindow.IsLoaded)
+            if (_reportWindow is null || _reportViewModel is null || !_reportWindow.IsLoaded)
             {
                 // ReportWindow 构造函数已订阅 CloseRequested；这里不再重复订阅，
                 // 否则窗口自身 Close() 触发 Closed 置空字段后，第二个处理器会空引用。
@@ -398,7 +404,7 @@ public partial class App : Application
             }
 
             ReportWindow report = _reportWindow;
-            _reportViewModel!.ReportText = text;
+            _reportViewModel.ReportText = text;
             if (report.IsVisible)
             {
                 report.Activate();

@@ -36,9 +36,10 @@ public partial class IslandWindow : Window
         _viewModel.ShowRequested += () => SetCollapsedAppearance(false);
 
         // 第二实例激活透明窗口时会触发 Activated，此时才真正恢复托盘折叠状态。
+        // 全屏隐藏状态不走这里，保持隐藏，等检测器在退出全屏后恢复。
         Activated += (_, _) =>
         {
-            if (_viewModel.Collapsed || _viewModel.HiddenForFullscreen)
+            if (_viewModel.Collapsed)
             {
                 _viewModel.RestoreFromTrayCommand.Execute(null);
             }
@@ -100,6 +101,11 @@ public partial class IslandWindow : Window
         {
             Dispatcher.InvokeAsync(ApplyGeometry);
         }
+        else if (e.PropertyName is nameof(IslandViewModel.HiddenForFullscreen))
+        {
+            // 全屏隐藏复用托盘折叠的外观（全透明 + 忽略命中），保留 HWND 供第二实例激活。
+            SetCollapsedAppearance(_viewModel.HiddenForFullscreen || _viewModel.Collapsed);
+        }
     }
 
     private void ApplyGeometry()
@@ -115,7 +121,7 @@ public partial class IslandWindow : Window
             _positioned = true;
         }
 
-        UpdateRegion(AppConstants.StripHeight);
+        UpdateRegion(AppConstants.StripHeight * fit);
     }
 
     // ==== 轮换图圆角 ====
