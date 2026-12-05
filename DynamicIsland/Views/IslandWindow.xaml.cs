@@ -20,6 +20,8 @@ public partial class IslandWindow : Window
     private bool _pressed;
     private double _lastFrameTime;
     private bool _positioned;
+    // 按压动画只改 Y，变换对象缓存复用，避免每帧新建导致渲染管线持续失效。
+    private readonly TranslateTransform _pressTransform = new(0, 0);
 
     public IslandWindow(IslandViewModel viewModel, IFullscreenDetector fullscreen)
     {
@@ -71,6 +73,7 @@ public partial class IslandWindow : Window
         MouseLeave += (_, _) => _pressed = false;
 
         SourceInitialized += OnSourceInitialized;
+        BodyGrid.RenderTransform = _pressTransform;
         InnerGrid.SizeChanged += (_, _) => UpdateInnerClip();
         Loaded += (_, _) =>
         {
@@ -140,6 +143,12 @@ public partial class IslandWindow : Window
         double dt = _lastFrameTime <= 0 ? 0.016 : Math.Clamp(now - _lastFrameTime, 0.008, 0.032);
         _lastFrameTime = now;
 
+        // 弹簧静止且无按压时直接跳过本帧，让 CompositionTarget.Rendering 管线回到空闲。
+        if (!_pressed && _pressX == 0 && _pressVelocity == 0)
+        {
+            return;
+        }
+
         double pressTarget = _pressed ? 1 : 0;
         _pressVelocity += ((pressTarget - _pressX) * AppConstants.SpringK - _pressVelocity * AppConstants.SpringD) * dt;
         _pressX += _pressVelocity * dt;
@@ -150,8 +159,7 @@ public partial class IslandWindow : Window
             _pressVelocity = 0;
         }
 
-        double offset = AppConstants.PressDip * Math.Clamp(_pressX, 0, 1.1);
-        BodyGrid.RenderTransform = new TranslateTransform(0, offset);
+        _pressTransform.Y = AppConstants.PressDip * Math.Clamp(_pressX, 0, 1.1);
     }
 
     // ==== 轮换图圆角 ====
@@ -185,10 +193,12 @@ public partial class IslandWindow : Window
             int width = Math.Max(1, (int)Math.Ceiling((Width - 2) * dip));
             int height = Math.Max(1, (int)Math.Ceiling(visibleHeight * dip));
             int radius = height / 2;
-            WindowApi.SetWindowRgn(
-                _handle,
-                WindowApi.CreateRoundRectRgn(0, 0, width, height, radius, radius),
-                true);
+            nint region = WindowApi.CreateRoundRectRgn(0, 0, width, height, radius, radius);
+            if (WindowApi.SetWindowRgn(_handle, region, true) == 0)
+            {
+                // 设置失败时窗口不接管区域句柄，必须手动释放，否则泄漏 GDI 对象。
+                _ = WindowApi.DeleteObject(region);
+            }
         }
         catch
         {

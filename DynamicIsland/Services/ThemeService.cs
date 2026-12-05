@@ -8,8 +8,6 @@ namespace DynamicIsland.Services;
 public sealed class ThemeService(IConfigService config) : IThemeService
 {
     private bool _locked;
-
-    private readonly IConfigService _config = config;
     private string _currentKey = config.Theme;
 
     public event EventHandler? ThemeChanged;
@@ -32,7 +30,7 @@ public sealed class ThemeService(IConfigService config) : IThemeService
 
         _currentKey = ThemeCatalog.Keys.Contains(key) ? key : "dark";
         Palette = ThemeCatalog.Get(_currentKey);
-        _config.SetTheme(_currentKey);
+        config.SetTheme(_currentKey);
         ThemeChanged?.Invoke(this, EventArgs.Empty);
     }
 
@@ -46,7 +44,7 @@ public sealed class ThemeService(IConfigService config) : IThemeService
     public void RestoreUserTheme()
     {
         _locked = false;
-        _currentKey = _config.Theme;
+        _currentKey = config.Theme;
         Palette = ThemeCatalog.Get(_currentKey);
         ThemeChanged?.Invoke(this, EventArgs.Empty);
     }

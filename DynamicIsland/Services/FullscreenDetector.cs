@@ -27,16 +27,32 @@ public sealed class FullscreenDetector(Dispatcher dispatcher) : IFullscreenDetec
             }
 
             _enabled = value;
-            if (!value && _active)
+            // 轮询只在该功能开启时运行，禁用时彻底停表，不做空转。
+            if (value)
             {
-                SetActive(false);
+                _timer.Start();
+            }
+            else
+            {
+                if (_active)
+                {
+                    SetActive(false);
+                }
+
+                _timer.Stop();
             }
         }
     }
 
     public bool IsFullscreen => _active;
 
-    public void Start() => _timer.Start();
+    public void Start()
+    {
+        if (_enabled)
+        {
+            _timer.Start();
+        }
+    }
 
     public void Stop() => _timer.Stop();
 

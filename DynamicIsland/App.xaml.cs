@@ -91,7 +91,6 @@ public partial class App : Application
         _viewModel.ExitRequested += ExitApplication;
 
         _islandWindow = _services.GetRequiredService<IslandWindow>();
-        IPhotoService photo = _services.GetRequiredService<IPhotoService>();
         ITrayService tray = _services.GetRequiredService<ITrayService>();
         tray.Initialize(
             () => Dispatcher.Invoke(() => _viewModel.RestoreFromTrayCommand.Execute(null)),
@@ -102,7 +101,6 @@ public partial class App : Application
             () => _viewModel.PhotoOn);
 
         _services.GetRequiredService<IAutoStartService>().MigrateLegacyVbs();
-        photo.Scan();
         _services.GetRequiredService<IFullscreenDetector>().Start();
         _services.GetRequiredService<ISamplingService>().Start();
         _islandWindow.Show();
@@ -362,6 +360,8 @@ public partial class App : Application
         _settingsWindow = window;
         window.Closed += (_, _) =>
         {
+            // 面板是临时 VM，关闭时必须退订主 VM，否则每次打开都会泄漏一个事件处理器。
+            viewModel.Detach();
             if (ReferenceEquals(_settingsWindow, window))
             {
                 _settingsWindow = null;
