@@ -41,7 +41,7 @@ public sealed class ConfigService : IConfigService
         }
     }
 
-    public bool Photos => ReadBool("photos") ?? true;
+    public bool Photos => ReadBool("photos") ?? false;
 
     public int PhotoInterval
     {
