@@ -13,9 +13,6 @@ public static class AppConstants
     public const double TopOffset = 6;
     public const double MorphGrow = 7;
     public const double MorphWindowPad = 3;
-    public const double SpringK = 190;
-    public const double SpringD = 17;
-    public const double PressDip = 1.6;
 
     public const double FitRatio = 0.45;
     public const double FitMin = 0.75;

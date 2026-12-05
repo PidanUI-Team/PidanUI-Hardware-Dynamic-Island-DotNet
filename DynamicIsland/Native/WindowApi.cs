@@ -4,8 +4,9 @@ using System.Text;
 
 namespace DynamicIsland.Native;
 
-// ==== 窗口与 DPI API ====
+// ==== 窗口 API ====
 // 常规调用用 LibraryImport；GetClassNameW 因 StringBuilder 不受源生成器支持而保留 DllImport。
+// 高 DPI 感知由 app.manifest 声明（PerMonitorV2），WPF 自行适配，不再手动调进程级 API。
 internal static partial class WindowApi
 {
     [LibraryImport("user32.dll", EntryPoint = "GetForegroundWindow")]
@@ -48,19 +49,6 @@ internal static partial class WindowApi
     [LibraryImport("user32.dll", EntryPoint = "GetSystemMetrics")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvStdcall)])]
     internal static partial int GetSystemMetrics(int index);
-
-    [LibraryImport("user32.dll", EntryPoint = "SetProcessDPIAware")]
-    [UnmanagedCallConv(CallConvs = [typeof(CallConvStdcall)])]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    internal static partial bool SetProcessDpiAware();
-
-    [LibraryImport("user32.dll", EntryPoint = "GetDpiForSystem")]
-    [UnmanagedCallConv(CallConvs = [typeof(CallConvStdcall)])]
-    internal static partial uint GetDpiForSystem();
-
-    [LibraryImport("shcore.dll", EntryPoint = "SetProcessDpiAwareness")]
-    [UnmanagedCallConv(CallConvs = [typeof(CallConvStdcall)])]
-    internal static partial int SetProcessDpiAwareness(int awareness);
 
     // ==== 为什么这里保留 DllImport ====
     // 源生成器不支持 StringBuilder 输出参数；
@@ -160,30 +148,5 @@ internal static partial class WindowApi
         }
 
         _ = SetForegroundWindow(window);
-    }
-
-    internal static int InitializeDpi()
-    {
-        try
-        {
-            if (SetProcessDpiAwareness(2) != 0)
-            {
-                // PerMonitorV2 不可用时退回进程级 DPI 感知，返回码不影响后续取值。
-                _ = SetProcessDpiAware();
-            }
-        }
-        catch
-        {
-            // 系统版本不支持时保持默认 DPI 感知。
-        }
-
-        try
-        {
-            return (int)GetDpiForSystem();
-        }
-        catch
-        {
-            return 96;
-        }
     }
 }

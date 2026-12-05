@@ -61,7 +61,6 @@ public partial class App : Application
 
         StartActivationListener();
         ShutdownMode = ShutdownMode.OnExplicitShutdown;
-        WindowApi.InitializeDpi();
 
         ServiceCollection services = new();
         // PhotoService / FullscreenDetector 的定时器必须绑定 UI 线程 Dispatcher。

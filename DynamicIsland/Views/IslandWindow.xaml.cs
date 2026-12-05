@@ -15,13 +15,7 @@ public partial class IslandWindow : Window
     private readonly IslandViewModel _viewModel;
     private readonly IFullscreenDetector _fullscreen;
     private nint _handle;
-    private double _pressX;
-    private double _pressVelocity;
-    private bool _pressed;
-    private double _lastFrameTime;
     private bool _positioned;
-    // 按压动画只改 Y，变换对象缓存复用，避免每帧新建导致渲染管线持续失效。
-    private readonly TranslateTransform _pressTransform = new(0, 0);
 
     public IslandWindow(IslandViewModel viewModel, IFullscreenDetector fullscreen)
     {
@@ -51,12 +45,6 @@ public partial class IslandWindow : Window
         };
 
         BuildContextMenu();
-        // 按住齿轮按钮时不做下沉反馈，避免与设置面板的打开动作叠加。
-        PreviewMouseLeftButtonDown += (_, args) =>
-        {
-            _pressed = !IsButtonSource(args.OriginalSource as DependencyObject);
-        };
-        PreviewMouseLeftButtonUp += (_, _) => _pressed = false;
 
         // ==== 拖动 ====
         // 齿轮按钮保留自己的点击命令，其余区域拖动整个窗口。
@@ -67,21 +55,16 @@ public partial class IslandWindow : Window
                 return;
             }
 
-            _pressed = false;
             DragMove();
         };
-        MouseLeave += (_, _) => _pressed = false;
 
         SourceInitialized += OnSourceInitialized;
-        BodyGrid.RenderTransform = _pressTransform;
         InnerGrid.SizeChanged += (_, _) => UpdateInnerClip();
         Loaded += (_, _) =>
         {
             ApplyGeometry();
             UpdateInnerClip();
-            CompositionTarget.Rendering += OnRendering;
         };
-        Unloaded += (_, _) => CompositionTarget.Rendering -= OnRendering;
     }
 
     private void OnSourceInitialized(object? sender, EventArgs e)
@@ -133,33 +116,6 @@ public partial class IslandWindow : Window
         }
 
         UpdateRegion(AppConstants.StripHeight);
-    }
-
-    // ==== 按下手感 ====
-    // 悬停形变已移除；这里只保留按下时内容轻微下沉，不改动窗口高度。
-    private void OnRendering(object? sender, EventArgs e)
-    {
-        double now = ((RenderingEventArgs)e).RenderingTime.TotalSeconds;
-        double dt = _lastFrameTime <= 0 ? 0.016 : Math.Clamp(now - _lastFrameTime, 0.008, 0.032);
-        _lastFrameTime = now;
-
-        // 弹簧静止且无按压时直接跳过本帧，让 CompositionTarget.Rendering 管线回到空闲。
-        if (!_pressed && _pressX == 0 && _pressVelocity == 0)
-        {
-            return;
-        }
-
-        double pressTarget = _pressed ? 1 : 0;
-        _pressVelocity += ((pressTarget - _pressX) * AppConstants.SpringK - _pressVelocity * AppConstants.SpringD) * dt;
-        _pressX += _pressVelocity * dt;
-
-        if (Math.Abs(_pressX - pressTarget) < 0.004 && Math.Abs(_pressVelocity) < 0.04)
-        {
-            _pressX = pressTarget;
-            _pressVelocity = 0;
-        }
-
-        _pressTransform.Y = AppConstants.PressDip * Math.Clamp(_pressX, 0, 1.1);
     }
 
     // ==== 轮换图圆角 ====
