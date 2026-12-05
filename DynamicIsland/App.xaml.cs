@@ -1,4 +1,7 @@
+using System.ComponentModel;
 using System.Diagnostics;
+using System.IO;
+using System.Security.Principal;
 using System.Threading;
 using System.Windows;
 using DynamicIsland.Native;
@@ -29,6 +32,13 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+
+        // 配置写在程序目录；目录不可写时提权重启一次（用户取消 UAC 则继续运行）。
+        if (!IsAdministrator() && !CanWriteProgramDirectory() && TryRestartElevated())
+        {
+            Shutdown();
+            return;
+        }
 
         // 与 UseHelp 一致：抢不到互斥体就直接激活已有进程，然后退出。
         if (!TryAcquireSingleInstance())
@@ -99,6 +109,58 @@ public partial class App : Application
         (_services as IDisposable)?.Dispose();
         ReleaseSingleInstanceMutex();
         base.OnExit(e);
+    }
+
+    // ==== 权限与提权 ====
+    private static bool IsAdministrator()
+    {
+        using WindowsIdentity identity = WindowsIdentity.GetCurrent();
+        return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
+    }
+
+    private static bool CanWriteProgramDirectory()
+    {
+        try
+        {
+            string probe = Path.Combine(AppContext.BaseDirectory, $".write-probe-{Environment.ProcessId}.tmp");
+            File.WriteAllText(probe, string.Empty);
+            File.Delete(probe);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static bool TryRestartElevated()
+    {
+        string? executable = Environment.ProcessPath;
+        if (string.IsNullOrEmpty(executable))
+        {
+            return false;
+        }
+
+        try
+        {
+            ProcessStartInfo start = new(executable)
+            {
+                UseShellExecute = true,
+                Verb = "runas",
+                WorkingDirectory = AppContext.BaseDirectory,
+            };
+            _ = Process.Start(start);
+            return true;
+        }
+        catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
+        {
+            // 用户取消 UAC，不反复弹窗。
+            return false;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     // ==== 单实例 ====

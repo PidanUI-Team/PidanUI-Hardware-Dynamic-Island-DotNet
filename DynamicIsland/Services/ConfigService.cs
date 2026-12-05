@@ -23,10 +23,8 @@ public sealed class ConfigService : IConfigService
 
     public ConfigService()
     {
-        string folder = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            AppConstants.ConfigFolder);
-        ConfigPath = Path.Combine(folder, AppConstants.ConfigFile);
+        // 配置随程序放在安装目录，避免用户目录策略/权限差异；目录不可写时主程序会先提权。
+        ConfigPath = Path.Combine(AppContext.BaseDirectory, AppConstants.ConfigFile);
         _root = Load();
     }
 

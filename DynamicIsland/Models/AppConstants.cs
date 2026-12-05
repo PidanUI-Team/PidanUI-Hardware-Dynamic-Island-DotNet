@@ -31,7 +31,6 @@ public static class AppConstants
 
     public const string FeedbackUrl = "https://eggyui.mysxl.cn";
     public const string RepositoryUrl = "https://github.com/PidanUI-Team/PidanUI-Hardware-Dynamic-Island-DotNet";
-    public const string ConfigFolder = "config";
     public const string ConfigFile = "config.json";
     public const string PhotoFolder = "carousel";
 

@@ -35,7 +35,8 @@ dotnet publish DynamicIsland/DynamicIsland.csproj -c Release -r win-x64 --self-c
 
 ## 数据与目录
 
-- 配置：`%LOCALAPPDATA%\LINDONG-EGGY\config.json`，持久化 `theme` / `photos` / `photo_interval` / `refresh_interval` / `fullscreen_hide` / `topmost`，其他键原样保留；不写注册表。开机自启状态由启动文件夹 `.lnk` 持久化（同样是文件）。
+- 配置：程序目录下的 `config.json`（与可执行文件同目录），持久化 `theme` / `photos` / `photo_interval` / `refresh_interval` / `fullscreen_hide` / `topmost`，其他键原样保留；不写注册表。开机自启状态由启动文件夹 `.lnk` 持久化（同样是文件）。
+- 启动时会探测程序目录写权限；不可写且当前不是管理员时，会自动以管理员身份重启一次（用户取消 UAC 则继续以原权限运行）。
 - 轮播图：程序目录旁外部 `carousel/*.png`，按 556:44 居中裁剪并输出 1200px 宽 PNG，不随程序打包。
 - 反馈地址：https://eggyui.mysxl.cn
 
