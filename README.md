@@ -51,7 +51,7 @@ dotnet publish DynamicIsland/DynamicIsland.csproj -c Release -r win-x64 --self-c
 
 发布新版本时直接修改这两处，并保持两个项目一致。两个 csproj 已关闭 SDK 对应的版本属性自动生成，避免与手写声明冲突。
 
-面向用户展示的版本号单独放在 `AppConstants.ProgramVersion`（当前 `1.0-rc1`），错误报告与设置面板都读取该值。
+面向用户展示的版本号单独放在 `AppConstants.ProgramVersion`（当前 `1.0-rc2`），错误报告与设置面板都读取该值。
 
 ## 许可证结构
 
