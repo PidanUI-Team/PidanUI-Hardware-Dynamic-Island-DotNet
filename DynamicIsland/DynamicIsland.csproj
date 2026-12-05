@@ -14,6 +14,7 @@
 	<AssemblyTitle>PidanUI 硬件监控灵动岛</AssemblyTitle>
 	<AssemblyVersion>1.0.0.3</AssemblyVersion>
 	<Company>PidanUI Team</Company>
+	<Copyright>2026 PidanUI Team</Copyright>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|AnyCPU'">

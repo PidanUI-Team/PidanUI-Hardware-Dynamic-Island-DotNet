@@ -4,7 +4,7 @@
 
 ## 项目结构
 
-- `MonitorModule`：纯采样类库（PDH / Win32），零 NuGet 依赖、零界面依赖；GPU 监控只读取 PDH `GPU Engine` 利用率，不依赖 NVIDIA 驱动，也不读取温度。调用方式详见 [MonitorModule/README.md](MonitorModule/README.md)。
+- `MonitorModule`：纯采样类库（PDH / Win32），零 NuGet 依赖、零界面依赖；GPU 监控只读取 PDH `GPU Engine` 利用率，不依赖 NVIDIA 驱动，也不读取温度。调用方式详见 [MonitorModule/README.md](https://github.com/PidanUI-Team/Hardware-Monitor-Module/blob/master/README.md)。
   - `ISamplingService` 同时提供 `SampleUpdated` 事件、`GetSnapshot()` 与 `CollectOnce()`，三者复用唯一 `CollectCore()`。
   - 系统 API 默认使用 `[LibraryImport]`；仅 `PdhGetFormattedCounterArrayW`（变长缓冲）保留 `[DllImport]`。
 - `DynamicIsland`：WPF 应用，包含配置、全屏检测、自启、主题、轮换、托盘、错误报告服务与全部界面。
@@ -40,19 +40,6 @@ dotnet publish DynamicIsland/DynamicIsland.csproj -c Release -r win-x64 --self-c
 - 启动时会探测程序目录写权限；不可写且当前不是管理员时，会自动以管理员身份重启一次（用户取消 UAC 则继续以原权限运行）。
 - 轮播图：程序目录旁外部 `carousel/*.png`，按 556:44 居中裁剪并输出 1200px 宽 PNG，不随程序打包。
 - 反馈地址：https://eggyui.mysxl.cn
-
-## 版本与升级
-
-版本号在两个项目的 `AssemblyInfo.cs` 中集中维护，采用固定版本：
-
-```csharp
-[assembly: AssemblyVersion("1.0.0.1")]
-[assembly: AssemblyFileVersion("1.0.0.1")]
-```
-
-发布新版本时直接修改这两处，并保持两个项目一致。两个 csproj 已关闭 SDK 对应的版本属性自动生成，避免与手写声明冲突。
-
-面向用户展示的版本号单独放在 `AppConstants.ProgramVersion`（当前 `1.0-rc3`），错误报告与设置面板都读取该值。
 
 ## 许可证结构
 
