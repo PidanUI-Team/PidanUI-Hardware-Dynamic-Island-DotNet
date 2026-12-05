@@ -188,11 +188,13 @@ public partial class App : Application
         if (!_islandWindow.IsVisible || _viewModel.Collapsed || _viewModel.HiddenForFullscreen)
         {
             _viewModel.RestoreFromTrayCommand.Execute(null);
+            _islandWindow.BringToFrontIfNeeded();
             return;
         }
 
         _islandWindow.Activate();
         _islandWindow.Focus();
+        _islandWindow.BringToFrontIfNeeded();
     }
 
     private void RegisterExceptionHooks(IErrorReportService error)

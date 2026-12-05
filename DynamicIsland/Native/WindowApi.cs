@@ -12,6 +12,21 @@ internal static partial class WindowApi
     [UnmanagedCallConv(CallConvs = [typeof(CallConvStdcall)])]
     internal static partial nint GetForegroundWindow();
 
+    [LibraryImport("user32.dll", EntryPoint = "SetForegroundWindow")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvStdcall)])]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool SetForegroundWindow(nint window);
+
+    [LibraryImport("user32.dll", EntryPoint = "ShowWindowAsync")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvStdcall)])]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool ShowWindowAsync(nint window, int command);
+
+    [LibraryImport("user32.dll", EntryPoint = "IsIconic")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvStdcall)])]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool IsIconic(nint window);
+
     [LibraryImport("user32.dll", EntryPoint = "GetParent")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvStdcall)])]
     internal static partial nint GetParent(nint window);
@@ -112,6 +127,22 @@ internal static partial class WindowApi
         {
             return false;
         }
+    }
+
+    /// <summary>把窗口切到前台；最小化时先还原。与 UseHelp 的单实例激活口径一致。</summary>
+    internal static void BringToFront(nint window)
+    {
+        if (window == nint.Zero || GetForegroundWindow() == window)
+        {
+            return;
+        }
+
+        if (IsIconic(window))
+        {
+            _ = ShowWindowAsync(window, 9); // SW_RESTORE
+        }
+
+        _ = SetForegroundWindow(window);
     }
 
     internal static int InitializeDpi()

@@ -78,6 +78,17 @@ public partial class IslandWindow : Window
         _fullscreen.OwnerHandle = _handle;
     }
 
+    /// <summary>非置顶状态下才争抢前台；置顶时窗口本就浮在最上层，不做抢焦点。</summary>
+    public void BringToFrontIfNeeded()
+    {
+        if (Topmost)
+        {
+            return;
+        }
+
+        WindowApi.BringToFront(new WindowInteropHelper(this).EnsureHandle());
+    }
+
     private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(IslandViewModel.Fit) or nameof(IslandViewModel.BaseWidth))
