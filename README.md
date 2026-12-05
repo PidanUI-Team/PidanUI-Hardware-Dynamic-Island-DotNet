@@ -42,16 +42,16 @@ dotnet publish DynamicIsland/DynamicIsland.csproj -c Release -r win-x64 --self-c
 
 ## 版本与升级
 
-版本号在两个项目的 `AssemblyInfo.cs` 中集中维护：
+版本号在两个项目的 `AssemblyInfo.cs` 中集中维护，采用固定版本：
 
 ```csharp
-[assembly: AssemblyVersion("1.0.*")]
-[assembly: AssemblyFileVersion("1.0.*")]
+[assembly: AssemblyVersion("1.0.0.1")]
+[assembly: AssemblyFileVersion("1.0.0.1")]
 ```
 
-`1.0.*` 由编译器按构建时间填充 Build / Revision，便于升级识别。两个 csproj 已关闭 SDK 对应的版本属性自动生成并禁用确定性构建；如需发布固定版本，把 `*` 换成具体数字即可。
+发布新版本时直接修改这两处，并保持两个项目一致。两个 csproj 已关闭 SDK 对应的版本属性自动生成，避免与手写声明冲突。
 
-面向用户展示的版本号单独放在 `AppConstants.ProgramVersion`（当前 `1.0.0-rc1`），错误报告与设置面板都读取该值，不受构建时间影响。
+面向用户展示的版本号单独放在 `AppConstants.ProgramVersion`（当前 `1.0-rc1`），错误报告与设置面板都读取该值。
 
 ## 许可证结构
 
