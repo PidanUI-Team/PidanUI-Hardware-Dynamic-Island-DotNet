@@ -39,10 +39,10 @@ public static class AppConstants
         ("gpu", "GPU", 88),
         ("disk", "磁盘", 66),
         ("bat", "电池", 86),
-        ("net", "网速", 96),
+        ("net", "网速", 132),
     ];
 
-    /// <summary>按 Python 版 strip_width() 的口径计算总宽：无电池 500、有电池 596。</summary>
+    /// <summary>按列定义求和计算总宽；电池列由硬件能力决定是否计入。</summary>
     public static double StripWidth(bool hasBattery)
     {
         var columns = ActiveColumns(hasBattery);
@@ -53,7 +53,7 @@ public static class AppConstants
 
     /// <summary>
     /// 每列等宽，并把列间距计入列宽，让指标之间的间隔完全一致；
-    /// 总宽仍与 StripWidth() 保持 500 / 596 DIP 不变。
+    /// 总宽与 StripWidth() 保持一致。
     /// </summary>
     public static double ColumnWidth(bool hasBattery)
     {

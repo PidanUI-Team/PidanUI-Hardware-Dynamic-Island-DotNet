@@ -244,7 +244,7 @@ public sealed partial class IslandViewModel : ObservableObject
     private void BuildColumns()
     {
         Columns.Clear();
-        // 等宽列 + 计入列宽的间距，保证相邻指标间隔一致，总宽仍为 500 / 596 DIP。
+        // 等宽列 + 计入列宽的间距，保证相邻指标间隔一致。
         double uniformWidth = AppConstants.ColumnWidth(HasBattery);
         IEnumerable<(string Key, string Label, double Width)> columns = AppConstants.AllColumns
             .Where(column => HasBattery || column.Key != "bat");
@@ -287,9 +287,12 @@ public sealed partial class IslandViewModel : ObservableObject
                         snapshot.BatteryPercent is null ? "—" : $"{snapshot.BatteryPercent:0}%");
                     break;
                 case MetricKind.Network:
+                    double down = snapshot.NetworkDownloadBytesPerSecond;
+                    double up = snapshot.NetworkUploadBytesPerSecond;
+                    // 圆环取两个方向中较大者，避免只看合计时低估占用。
                     column.Update(
-                        Math.Min(1, snapshot.NetworkBytesPerSecond / AppConstants.NetworkFullScale),
-                        Formatting.Speed(snapshot.NetworkBytesPerSecond));
+                        Math.Max(down, up) / AppConstants.NetworkFullScale,
+                        $"↓{Formatting.Speed(down)} ↑{Formatting.Speed(up)}");
                     break;
             }
         }
