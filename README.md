@@ -67,7 +67,7 @@ dotnet publish DynamicIsland/DynamicIsland.csproj -c Release -r win-x64 --self-c
 
 ## 子模块注意事项
 
-`MonitorModule` 以 **Git 子模块**（submodule）形式引入，指向独立仓库 `ColdFieldObserver/Hardware-Monitor-Module`，有自己独立的提交历史、版本与许可证：
+`MonitorModule` 以 **Git 子模块**（submodule）形式引入，指向独立仓库 `PidanUI-Team/Hardware-Monitor-Module`，有自己独立的提交历史、版本与许可证：
 
 - **克隆本仓库时**请使用 `git clone --recurse-submodules`；对已克隆的仓库补拉子模块用 `git submodule update --init --recursive`，否则 `MonitorModule` 目录为空，解决方案无法编译。
 - **不要在本仓库内直接修改 `MonitorModule` 的内容**：对其的改动应提交到子模块自身的仓库，再在本仓库中更新子模块指针（`git add MonitorModule` 后提交）。直接改动会导致子模块处于脏（dirty）状态且无法作为指针推送。
