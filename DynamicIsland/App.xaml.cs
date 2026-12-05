@@ -5,7 +5,6 @@ using System.Security.Principal;
 using System.Threading;
 using System.Windows;
 using System.Windows.Interop;
-using DynamicIsland.Models;
 using DynamicIsland.Native;
 using DynamicIsland.Services;
 using DynamicIsland.Services.Interfaces;
@@ -101,7 +100,7 @@ public partial class App : Application
             () => Dispatcher.Invoke(OpenUploadDialog),
             () => Dispatcher.Invoke(ExitApplication),
             () => _viewModel.PhotoOn,
-            () => Formatting.TraySummary(_services.GetRequiredService<ISamplingService>().GetSnapshot()));
+            () => _viewModel.MonitorSummary);
 
         _services.GetRequiredService<IAutoStartService>().MigrateLegacyVbs();
         photo.Scan();
