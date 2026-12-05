@@ -4,7 +4,7 @@
 
 ## 项目结构
 
-- `MonitorModule`：纯采样类库（PDH / Win32），零 NuGet 依赖、零界面依赖；GPU 监控只读取 PDH `GPU Engine` 利用率，不依赖 NVIDIA 驱动，也不读取温度。
+- `MonitorModule`：纯采样类库（PDH / Win32），零 NuGet 依赖、零界面依赖；GPU 监控只读取 PDH `GPU Engine` 利用率，不依赖 NVIDIA 驱动，也不读取温度。调用方式详见 [MonitorModule/README.md](MonitorModule/README.md)。
   - `ISamplingService` 同时提供 `SampleUpdated` 事件、`GetSnapshot()` 与 `CollectOnce()`，三者复用唯一 `CollectCore()`。
   - 系统 API 默认使用 `[LibraryImport]`；仅 `PdhGetFormattedCounterArrayW`（变长缓冲）保留 `[DllImport]`。
 - `DynamicIsland`：WPF 应用，包含配置、全屏检测、自启、主题、轮换、托盘、错误报告服务与全部界面。
