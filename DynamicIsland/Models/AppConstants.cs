@@ -23,8 +23,6 @@ public static class AppConstants
     public const double FitMaxPercent = 0.92;
 
     public const double PhotoFadeMs = 320;
-    public const double PhotoScrimTop = 0.52;
-    public const double PhotoScrimBottom = 0.66;
     public const int DefaultPhotoInterval = 25;
     public const double NetworkFullScale = 10 * 1024 * 1024;
 
