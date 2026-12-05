@@ -24,6 +24,7 @@ public sealed partial class IslandViewModel : ObservableObject
     private readonly IAutoStartService _autoStart;
     private readonly IErrorReportService _error;
     private readonly ITrayService _tray;
+    private bool _isTopmost;
 
     public IslandViewModel(
         ISamplingService sampling,
@@ -46,6 +47,7 @@ public sealed partial class IslandViewModel : ObservableObject
         _autoStart = autoStart;
         _error = error;
         _tray = tray;
+        _isTopmost = config.Topmost;
 
         _sampling.SampleUpdated += OnSampleUpdated;
         _sampling.MonitorFaulted += (_, args) => _error.Record(args.Source, args.Exception);
@@ -73,14 +75,16 @@ public sealed partial class IslandViewModel : ObservableObject
         }
 
         ApplyPhoto();
-        RefreshSeconds = 1;
+        RefreshSeconds = _config.RefreshInterval;
+        _sampling.Interval = TimeSpan.FromSeconds(RefreshSeconds);
         PhotoIntervalIndex = _config.PhotoInterval switch
         {
             10 => 0,
             60 => 2,
             _ => 1,
         };
-        FullscreenHide = false;
+        FullscreenHide = _config.FullscreenHide;
+        _fullscreen.IsEnabled = FullscreenHide;
         AutoStart = _autoStart.IsEnabled;
 
         UpdateScale();
@@ -111,7 +115,19 @@ public sealed partial class IslandViewModel : ObservableObject
     [ObservableProperty] private double fit = 1;
     [ObservableProperty] private double baseWidth = 500;
     [ObservableProperty] private double baseHeight = 54;
-    [ObservableProperty] private bool isTopmost = true;
+
+    /// <summary>主窗置顶状态，直接持久化，不写注册表。</summary>
+    public bool IsTopmost
+    {
+        get => _isTopmost;
+        set
+        {
+            if (SetProperty(ref _isTopmost, value))
+            {
+                _config.SetTopmost(value);
+            }
+        }
+    }
 
     // ==== 命令 ====
     [RelayCommand]
@@ -130,6 +146,7 @@ public sealed partial class IslandViewModel : ObservableObject
 
         RefreshSeconds = seconds;
         _sampling.Interval = TimeSpan.FromSeconds(seconds);
+        _config.SetRefreshInterval(seconds);
     }
 
     [RelayCommand]
@@ -145,6 +162,7 @@ public sealed partial class IslandViewModel : ObservableObject
     {
         FullscreenHide = !FullscreenHide;
         _fullscreen.IsEnabled = FullscreenHide;
+        _config.SetFullscreenHide(FullscreenHide);
         if (!FullscreenHide)
         {
             HiddenForFullscreen = false;
@@ -293,6 +311,23 @@ public sealed partial class IslandViewModel : ObservableObject
             60 => 2,
             _ => 1,
         };
+
+        if (RefreshSeconds != _config.RefreshInterval)
+        {
+            RefreshSeconds = _config.RefreshInterval;
+            _sampling.Interval = TimeSpan.FromSeconds(RefreshSeconds);
+        }
+
+        if (FullscreenHide != _config.FullscreenHide)
+        {
+            FullscreenHide = _config.FullscreenHide;
+            _fullscreen.IsEnabled = FullscreenHide;
+        }
+
+        if (_isTopmost != _config.Topmost)
+        {
+            IsTopmost = _config.Topmost;
+        }
     }
 
     private void UpdateScale()

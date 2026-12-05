@@ -9,7 +9,8 @@ using DynamicIsland.Themes;
 namespace DynamicIsland.Services;
 
 /// <summary>
-/// 旧配置兼容：只替换三个已知键，未知键原样写回；写盘采用临时文件原子替换。
+/// 旧配置兼容：只替换已知键，未知键原样写回；写盘采用临时文件原子替换。
+/// 所有设置都落在 config.json，不写注册表。
 /// </summary>
 public sealed class ConfigService : IConfigService
 {
@@ -53,6 +54,19 @@ public sealed class ConfigService : IConfigService
         }
     }
 
+    public int RefreshInterval
+    {
+        get
+        {
+            int value = ReadInt("refresh_interval") ?? 1;
+            return value is 1 or 2 or 5 ? value : 1;
+        }
+    }
+
+    public bool FullscreenHide => ReadBool("fullscreen_hide") ?? false;
+
+    public bool Topmost => ReadBool("topmost") ?? true;
+
     public void SetTheme(string theme)
     {
         if (!ThemeCatalog.Keys.Contains(theme))
@@ -89,6 +103,40 @@ public sealed class ConfigService : IConfigService
         }
 
         _root["photo_interval"] = value;
+        SaveAndNotify();
+    }
+
+    public void SetRefreshInterval(int seconds)
+    {
+        int value = seconds is 1 or 2 or 5 ? seconds : 1;
+        if (RefreshInterval == value)
+        {
+            return;
+        }
+
+        _root["refresh_interval"] = value;
+        SaveAndNotify();
+    }
+
+    public void SetFullscreenHide(bool enabled)
+    {
+        if (FullscreenHide == enabled)
+        {
+            return;
+        }
+
+        _root["fullscreen_hide"] = enabled;
+        SaveAndNotify();
+    }
+
+    public void SetTopmost(bool enabled)
+    {
+        if (Topmost == enabled)
+        {
+            return;
+        }
+
+        _root["topmost"] = enabled;
         SaveAndNotify();
     }
 

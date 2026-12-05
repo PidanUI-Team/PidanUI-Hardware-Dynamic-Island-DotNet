@@ -36,8 +36,17 @@ public partial class IslandWindow : Window
                 Show();
             }
         };
-        _viewModel.HideRequested += Hide;
-        _viewModel.ShowRequested += Show;
+        _viewModel.HideRequested += () => SetCollapsedAppearance(true);
+        _viewModel.ShowRequested += () => SetCollapsedAppearance(false);
+
+        // 第二实例激活透明窗口时会触发 Activated，此时才真正恢复托盘折叠状态。
+        Activated += (_, _) =>
+        {
+            if (_viewModel.Collapsed || _viewModel.HiddenForFullscreen)
+            {
+                _viewModel.RestoreFromTrayCommand.Execute(null);
+            }
+        };
 
         BuildContextMenu();
         // 按住齿轮按钮时不做下沉反馈，避免与设置面板的打开动作叠加。
@@ -78,15 +87,25 @@ public partial class IslandWindow : Window
         _fullscreen.OwnerHandle = _handle;
     }
 
-    /// <summary>非置顶状态下才争抢前台；置顶时窗口本就浮在最上层，不做抢焦点。</summary>
-    public void BringToFrontIfNeeded()
+    /// <summary>
+    /// 收进托盘时不销毁 HWND，只做全透明与忽略命中：
+    /// 第二实例靠 Process.MainWindowHandle 才能找到并激活它。
+    /// </summary>
+    private void SetCollapsedAppearance(bool collapsed)
     {
-        if (Topmost)
+        if (collapsed)
         {
+            Opacity = 0;
+            IsHitTestVisible = false;
             return;
         }
 
-        WindowApi.BringToFront(new WindowInteropHelper(this).EnsureHandle());
+        Opacity = 1;
+        IsHitTestVisible = true;
+        if (!IsVisible)
+        {
+            Show();
+        }
     }
 
     private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -94,10 +113,6 @@ public partial class IslandWindow : Window
         if (e.PropertyName is nameof(IslandViewModel.Fit) or nameof(IslandViewModel.BaseWidth))
         {
             Dispatcher.InvokeAsync(ApplyGeometry);
-        }
-        else if (e.PropertyName == nameof(IslandViewModel.IsTopmost))
-        {
-            Topmost = _viewModel.IsTopmost;
         }
     }
 

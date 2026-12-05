@@ -28,14 +28,14 @@ dotnet publish DynamicIsland/DynamicIsland.csproj -c Release -r win-x64 --self-c
 
 - 顶部居中胶囊常驻显示 CPU / 内存 / GPU / 磁盘 / 网速；台式机自动隐藏电池列。
 - 四套主题（深色 / 粉白 / 冷白 / 薄荷），轮播图模式下临时锁定经典黑，退出后还原用户主题；轮换图上方叠加暗色蒙层，保证监控读数在亮色图片上仍清晰。
-- 单实例运行：重复启动时第二个进程只向已存在的实例发激活信号并退出，已隐藏或收进托盘的胶囊会被恢复到前台；非置顶状态下还会调用 `SetForegroundWindow` 争抢前台（置顶状态不抢焦点）。
+- 单实例运行：与 UseHelp 同口径，用命名 Mutex 抢占；重复启动时第二个进程直接找到已存在进程的主窗口并调用 `SetForegroundWindow` 后退出。窗口置顶时不抢焦点；收进托盘时本窗仍保留原生句柄，第二实例激活它会触发主实例恢复显示。
 - 主胶囊可用鼠标左键拖动到任意位置；悬停形变已移除，仅保留按下时内容轻微下沉。齿轮打开设置；右键菜单覆盖主题、刷新频率、轮换、反馈与退出。
 - 「收起为托盘图标」使用系统托盘，不再有原版可拖拽的 mini 悬浮窗。
 - 旧 VBS 开机自启会迁移为启动文件夹 `.lnk`，避免双启。
 
 ## 数据与目录
 
-- 配置：`%LOCALAPPDATA%\LINDONG-EGGY\config.json`，只改 `theme` / `photos` / `photo_interval` 三键，其他键原样保留。
+- 配置：`%LOCALAPPDATA%\LINDONG-EGGY\config.json`，持久化 `theme` / `photos` / `photo_interval` / `refresh_interval` / `fullscreen_hide` / `topmost`，其他键原样保留；不写注册表。开机自启状态由启动文件夹 `.lnk` 持久化（同样是文件）。
 - 轮播图：程序目录旁外部 `carousel/*.png`，按 556:44 居中裁剪并输出 1200px 宽 PNG，不随程序打包。
 - 反馈地址：https://eggyui.mysxl.cn
 

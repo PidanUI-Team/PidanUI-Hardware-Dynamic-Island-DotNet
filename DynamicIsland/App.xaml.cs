@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Threading;
 using System.Windows;
 using DynamicIsland.Native;
@@ -13,14 +14,10 @@ namespace DynamicIsland;
 /// <summary>应用入口：集中注册跨项目服务、全局异常钩子与窗口生命周期。</summary>
 public partial class App : Application
 {
-    // Local\\ 前缀把互斥体与激活事件限制在当前登录会话，避免跨用户串扰。
-    private const string SingleInstanceMutexName = @"Local\PidanUI_Hardware_Dynamic_Island_SingleInstance";
-    private const string ActivateEventName = @"Local\PidanUI_Hardware_Dynamic_Island_Activate";
+    // Local\\ 前缀把互斥体限制在当前登录会话，避免跨用户串扰。
+    private const string SingleInstanceMutexName = @"Local\PidanUI_Hardware_Dynamic_Island";
 
     private Mutex? _singleInstanceMutex;
-    private EventWaitHandle? _activateEvent;
-    private RegisteredWaitHandle? _activateWait;
-    private bool _ownsSingleInstance;
 
     private IServiceProvider? _services;
     private IslandViewModel? _viewModel;
@@ -33,9 +30,10 @@ public partial class App : Application
     {
         base.OnStartup(e);
 
-        // 第二实例只发激活信号后立即退出，不初始化任何服务或托盘。
-        if (!TryBecomePrimaryInstance())
+        // 与 UseHelp 一致：抢不到互斥体就直接激活已有进程，然后退出。
+        if (!TryAcquireSingleInstance())
         {
+            ActivateExistingInstance();
             Shutdown();
             return;
         }
@@ -99,102 +97,95 @@ public partial class App : Application
 
         _viewModel?.Dispose();
         (_services as IDisposable)?.Dispose();
-        ReleaseSingleInstance();
+        ReleaseSingleInstanceMutex();
         base.OnExit(e);
     }
 
     // ==== 单实例 ====
-    // 先创建激活事件再抢互斥体：即使第二实例抢先 Set，AutoReset 事件也会
-    // 保持已 signalling 状态，直到主实例注册等待后消费，不会丢失激活请求。
-    private bool TryBecomePrimaryInstance()
+    // 与 UseHelp 同口径：构造时直接占有命名 Mutex，抢不到就说明已有实例。
+    private bool TryAcquireSingleInstance()
     {
-        _activateEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ActivateEventName, out _);
-        _singleInstanceMutex = new Mutex(false, SingleInstanceMutexName, out _);
-
-        bool acquired;
         try
         {
-            acquired = _singleInstanceMutex.WaitOne(0, false);
-        }
-        catch (AbandonedMutexException)
-        {
-            // 上次进程异常退出遗留的互斥体，当前实例接管。
-            acquired = true;
-        }
-
-        if (!acquired)
-        {
-            _activateEvent.Set();
-            ReleaseSingleInstance();
-            return false;
-        }
-
-        _ownsSingleInstance = true;
-        _activateWait = ThreadPool.RegisterWaitForSingleObject(
-            _activateEvent,
-            static (state, _) =>
+            _singleInstanceMutex = new Mutex(true, SingleInstanceMutexName, out bool createdNew);
+            if (!createdNew)
             {
-                App app = (App)state!;
-                app.Dispatcher.Invoke(app.ActivateExistingWindow);
-            },
-            this,
-            Timeout.Infinite,
-            executeOnlyOnce: false);
-        return true;
+                _singleInstanceMutex.Dispose();
+                _singleInstanceMutex = null;
+                return false;
+            }
+
+            return true;
+        }
+        catch (AbandonedMutexException ex)
+        {
+            // 上次异常退出遗留的互斥体；异常对象里的实例已由当前进程接管。
+            _singleInstanceMutex = ex.Mutex;
+            return _singleInstanceMutex is not null;
+        }
     }
 
-    private void ReleaseSingleInstance()
+    private static void ActivateExistingInstance()
     {
-        try
+        string processName = Process.GetCurrentProcess().ProcessName;
+        foreach (Process process in Process.GetProcessesByName(processName))
         {
-            _activateWait?.Unregister(null);
-        }
-        catch
-        {
-            // 回调执行中注销失败不影响进程退出。
-        }
+            if (process.Id == Environment.ProcessId)
+            {
+                continue;
+            }
 
-        _activateWait = null;
-        _activateEvent?.Dispose();
-        _activateEvent = null;
+            try
+            {
+                // 主实例可能刚启动或刚从托盘恢复，等输入初始化完成再取句柄。
+                _ = process.WaitForInputIdle(1000);
+            }
+            catch
+            {
+                // 没有消息循环的进程会抛异常，继续尝试读句柄。
+            }
 
-        if (_singleInstanceMutex is not null)
-        {
-            if (_ownsSingleInstance)
+            nint handle = process.MainWindowHandle;
+            if (handle == nint.Zero)
             {
                 try
                 {
-                    _singleInstanceMutex.ReleaseMutex();
+                    process.Refresh();
                 }
                 catch
                 {
-                    // 未持有或已释放时忽略。
+                    // 进程已退出时忽略。
                 }
+
+                handle = process.MainWindowHandle;
             }
 
-            _singleInstanceMutex.Dispose();
-            _singleInstanceMutex = null;
-            _ownsSingleInstance = false;
+            if (handle != nint.Zero)
+            {
+                WindowApi.BringToFront(handle);
+                return;
+            }
         }
     }
 
-    private void ActivateExistingWindow()
+    private void ReleaseSingleInstanceMutex()
     {
-        if (_islandWindow is null || _viewModel is null)
+        if (_singleInstanceMutex is null)
         {
             return;
         }
 
-        if (!_islandWindow.IsVisible || _viewModel.Collapsed || _viewModel.HiddenForFullscreen)
+        try
         {
-            _viewModel.RestoreFromTrayCommand.Execute(null);
-            _islandWindow.BringToFrontIfNeeded();
-            return;
+            _singleInstanceMutex.ReleaseMutex();
+        }
+        catch
+        {
+            // 非持有者退出时忽略。
         }
 
-        _islandWindow.Activate();
-        _islandWindow.Focus();
-        _islandWindow.BringToFrontIfNeeded();
+        _singleInstanceMutex.Dispose();
+        _singleInstanceMutex = null;
     }
 
     private void RegisterExceptionHooks(IErrorReportService error)

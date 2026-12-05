@@ -27,6 +27,10 @@ internal static partial class WindowApi
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static partial bool IsIconic(nint window);
 
+    [LibraryImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvStdcall)])]
+    internal static partial nint GetWindowLongPtr(nint window, int index);
+
     [LibraryImport("user32.dll", EntryPoint = "GetParent")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvStdcall)])]
     internal static partial nint GetParent(nint window);
@@ -133,6 +137,14 @@ internal static partial class WindowApi
     internal static void BringToFront(nint window)
     {
         if (window == nint.Zero || GetForegroundWindow() == window)
+        {
+            return;
+        }
+
+        // 置顶窗口本就在最上层，不再争抢焦点。
+        const int GwlExStyle = -20;
+        const long WsExTopmost = 0x00000008L;
+        if (((long)GetWindowLongPtr(window, GwlExStyle) & WsExTopmost) != 0)
         {
             return;
         }

@@ -6,7 +6,7 @@
         WindowStyle="None"
         AllowsTransparency="True"
         Background="Transparent"
-        Topmost="True"
+        Topmost="{Binding IsTopmost}"
         ShowInTaskbar="False"
         ResizeMode="NoResize"
         SizeToContent="Manual">
