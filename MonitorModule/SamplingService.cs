@@ -17,7 +17,6 @@ public sealed class SamplingService : ISamplingService
     private readonly Lock _gate = new();
     private readonly SemaphoreSlim _collectGate = new(1, 1);
     private readonly PdhGpuProbe _gpuProbe = new();
-    private readonly NvmlProbe _nvmlProbe = new();
     private readonly string _cpuName;
     private readonly string _gpuName;
 
@@ -145,7 +144,6 @@ public sealed class SamplingService : ISamplingService
 
         _collectGate.Dispose();
         _gpuProbe.Dispose();
-        _nvmlProbe.Dispose();
         GC.SuppressFinalize(this);
     }
 
@@ -217,12 +215,11 @@ public sealed class SamplingService : ISamplingService
             var (battery, charging) = ReadBattery();
             double network = ReadNetworkRate();
 
+            // GPU 利用率只取 PDH 的 GPU Engine 计数器，不依赖任何厂商驱动。
             double? gpuUsage = null;
-            double? gpuTemperature = null;
             if (tick % 3 == 0)
             {
-                gpuUsage = _gpuProbe.TryGetUtilization() ?? _nvmlProbe.TryGetUtilization();
-                gpuTemperature = _nvmlProbe.TryGetTemperature();
+                gpuUsage = _gpuProbe.TryGetUtilization();
             }
 
             return new SampleSnapshot(
@@ -231,7 +228,6 @@ public sealed class SamplingService : ISamplingService
                 memory,
                 disk,
                 gpuUsage,
-                gpuTemperature,
                 battery,
                 charging,
                 network,

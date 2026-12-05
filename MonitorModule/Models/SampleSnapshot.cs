@@ -7,7 +7,6 @@ public sealed record SampleSnapshot(
     double MemoryUsage,
     double DiskUsage,
     double? GpuUsage,
-    double? GpuTemperature,
     float? BatteryPercent,
     bool IsCharging,
     double NetworkBytesPerSecond,
