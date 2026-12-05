@@ -11,10 +11,9 @@
     <RootNamespace>DynamicIsland</RootNamespace>
     <AssemblyName>PidanUI_DynamicIsland</AssemblyName>
     <ApplicationIcon>Resources\island.ico</ApplicationIcon>
-
-    <!-- 版本由 AssemblyInfo.cs 手写维护。 -->
-    <GenerateAssemblyVersionAttribute>false</GenerateAssemblyVersionAttribute>
-    <GenerateAssemblyFileVersionAttribute>false</GenerateAssemblyFileVersionAttribute>
+	<AssemblyTitle>PidanUI 硬件监控灵动岛</AssemblyTitle>
+	<AssemblyVersion>1.0.0.3</AssemblyVersion>
+	<Company>PidanUI Team</Company>
   </PropertyGroup>
 
   <ItemGroup>
