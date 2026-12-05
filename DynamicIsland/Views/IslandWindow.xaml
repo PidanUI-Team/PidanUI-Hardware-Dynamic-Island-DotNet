@@ -22,6 +22,8 @@
             <GradientStop Color="#00000000" Offset="0.35" />
             <GradientStop Color="#D9000000" Offset="1" />
         </LinearGradientBrush>
+        <!-- 轮换图模式下的通用暗色蒙层，避免中部读数被亮色图片淹没。 -->
+        <SolidColorBrush x:Key="PhotoDarkBrush" Color="#99000000" />
 
         <!-- 齿轮按钮：重写模板，避免 WPF 默认 Hover 把背景刷成纯色块。 -->
         <Style x:Key="GearButtonStyle" TargetType="Button">
@@ -70,12 +72,16 @@
                            Source="{Binding PanelImage}"
                            Stretch="UniformToFill"
                            Visibility="{Binding PhotoOn, Converter={StaticResource BoolToVisibility}}" />
-                    <Rectangle x:Name="ScrimLayer"
+                    <Rectangle x:Name="PhotoDarkLayer"
                                Panel.ZIndex="1"
+                               Fill="{StaticResource PhotoDarkBrush}"
+                               Visibility="{Binding PhotoOn, Converter={StaticResource BoolToVisibility}}" />
+                    <Rectangle x:Name="ScrimLayer"
+                               Panel.ZIndex="2"
                                Fill="{StaticResource PhotoScrim}"
                                Visibility="{Binding PhotoOn, Converter={StaticResource BoolToVisibility}}" />
 
-                    <Grid x:Name="BodyGrid" Panel.ZIndex="2">
+                    <Grid x:Name="BodyGrid" Panel.ZIndex="3">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="80" />
                             <ColumnDefinition Width="*" />
