@@ -178,6 +178,44 @@ public partial class IslandWindow : Window
         refreshMenu.Items.Add(Menu("2 秒", _viewModel.SetRefreshRateCommand, 2));
         refreshMenu.Items.Add(Menu("5 秒", _viewModel.SetRefreshRateCommand, 5));
         menu.Items.Add(refreshMenu);
+
+        // 多显卡机型提供逐卡切换显示；单卡（或名称枚举失败）不展示该菜单。
+        if (_viewModel.HasMultipleGpus)
+        {
+            MenuItem gpuMenu = new() { Header = "GPU 显示" };
+            gpuMenu.Items.Add(new MenuItem
+            {
+                Header = "全部（取最大）",
+                IsCheckable = true,
+                Command = _viewModel.SelectGpuCommand,
+                CommandParameter = -1,
+            });
+            IReadOnlyList<string> gpuNames = _viewModel.GpuNames;
+            for (int i = 0; i < gpuNames.Count; i++)
+            {
+                gpuMenu.Items.Add(new MenuItem
+                {
+                    Header = $"GPU {i} · {gpuNames[i]}",
+                    IsCheckable = true,
+                    Command = _viewModel.SelectGpuCommand,
+                    CommandParameter = i,
+                });
+            }
+
+            // 勾选状态不能绑定索引，菜单每次打开时同步。
+            menu.Opened += (_, _) =>
+            {
+                foreach (object item in gpuMenu.Items)
+                {
+                    if (item is MenuItem entry && entry.CommandParameter is int index)
+                    {
+                        entry.IsChecked = index == _viewModel.SelectedGpuIndex;
+                    }
+                }
+            };
+            menu.Items.Add(gpuMenu);
+        }
+
         menu.Items.Add(new Separator());
 
         MenuItem themeMenu = new() { Header = "主题" };
