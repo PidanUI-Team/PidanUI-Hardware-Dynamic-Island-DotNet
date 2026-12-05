@@ -116,9 +116,6 @@ public sealed partial class IslandViewModel : ObservableObject
     [ObservableProperty] private double baseWidth = 500;
     [ObservableProperty] private double baseHeight = 54;
 
-    /// <summary>与主窗监控列同源的固化摘要，供托盘提示直接读取。</summary>
-    [ObservableProperty] private string monitorSummary = "正在采集…";
-
     /// <summary>主窗置顶状态，直接持久化，不写注册表。</summary>
     public bool IsTopmost
     {
@@ -297,14 +294,6 @@ public sealed partial class IslandViewModel : ObservableObject
             }
         }
 
-        // 与主窗同一帧的列值，采样时固化一次；托盘悬停不再重新取快照或拼接。
-        List<string> parts = new(Columns.Count);
-        foreach (MetricColumnViewModel column in Columns)
-        {
-            parts.Add($"{column.Label} {column.ValueText}");
-        }
-
-        MonitorSummary = string.Join(" · ", parts);
     }
 
     private void ApplyTheme()

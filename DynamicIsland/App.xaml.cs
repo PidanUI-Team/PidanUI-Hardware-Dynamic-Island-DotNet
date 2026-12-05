@@ -99,8 +99,7 @@ public partial class App : Application
             () => Dispatcher.Invoke(() => _viewModel.NextPhotoCommand.Execute(null)),
             () => Dispatcher.Invoke(OpenUploadDialog),
             () => Dispatcher.Invoke(ExitApplication),
-            () => _viewModel.PhotoOn,
-            () => _viewModel.MonitorSummary);
+            () => _viewModel.PhotoOn);
 
         _services.GetRequiredService<IAutoStartService>().MigrateLegacyVbs();
         photo.Scan();

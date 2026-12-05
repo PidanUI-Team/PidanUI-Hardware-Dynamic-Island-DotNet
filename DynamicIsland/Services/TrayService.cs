@@ -12,7 +12,6 @@ public sealed class TrayService : ITrayService
 {
     private TaskbarIcon? _icon;
     private Func<bool>? _canNextPhoto;
-    private Func<string>? _tooltipText;
     private MenuItem? _nextPhotoItem;
 
     public void Initialize(
@@ -21,8 +20,7 @@ public sealed class TrayService : ITrayService
         Action onNextPhoto,
         Action onUpload,
         Action onExit,
-        Func<bool> canNextPhoto,
-        Func<string> tooltipText)
+        Func<bool> canNextPhoto)
     {
         if (_icon is not null)
         {
@@ -30,7 +28,6 @@ public sealed class TrayService : ITrayService
         }
 
         _canNextPhoto = canNextPhoto;
-        _tooltipText = tooltipText;
         _icon = new TaskbarIcon
         {
             ToolTipText = "灵动岛 · 硬件状态",
@@ -59,20 +56,11 @@ public sealed class TrayService : ITrayService
         _icon.ContextMenu = menu;
         _icon.TrayMouseDoubleClick += (_, _) => onRestore();
 
-        // 菜单与提示都在展开前取一次状态/快照，不做持续更新。
         _icon.PreviewTrayContextMenuOpen += (_, _) =>
         {
             if (_nextPhotoItem is not null)
             {
                 _nextPhotoItem.IsEnabled = _canNextPhoto?.Invoke() ?? false;
-            }
-        };
-        _icon.PreviewTrayToolTipOpen += (_, _) =>
-        {
-            if (_icon is not null && _tooltipText is not null)
-            {
-                // 标题在上、快照摘要在下；提示弹出时只取一次。
-                _icon.ToolTipText = $"灵动岛 · 硬件状态{Environment.NewLine}{_tooltipText()}";
             }
         };
     }
@@ -93,7 +81,6 @@ public sealed class TrayService : ITrayService
         _icon = null;
         _nextPhotoItem = null;
         _canNextPhoto = null;
-        _tooltipText = null;
     }
 
     private static MenuItem MenuItem(string header, Action action)
