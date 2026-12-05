@@ -1,3 +1,4 @@
+using System.Threading;
 using System.Windows;
 using DynamicIsland.Native;
 using DynamicIsland.Services;
@@ -12,6 +13,15 @@ namespace DynamicIsland;
 /// <summary>应用入口：集中注册跨项目服务、全局异常钩子与窗口生命周期。</summary>
 public partial class App : Application
 {
+    // Local\\ 前缀把互斥体与激活事件限制在当前登录会话，避免跨用户串扰。
+    private const string SingleInstanceMutexName = @"Local\PidanUI_Hardware_Dynamic_Island_SingleInstance";
+    private const string ActivateEventName = @"Local\PidanUI_Hardware_Dynamic_Island_Activate";
+
+    private Mutex? _singleInstanceMutex;
+    private EventWaitHandle? _activateEvent;
+    private RegisteredWaitHandle? _activateWait;
+    private bool _ownsSingleInstance;
+
     private IServiceProvider? _services;
     private IslandViewModel? _viewModel;
     private IslandWindow? _islandWindow;
@@ -22,6 +32,14 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+
+        // 第二实例只发激活信号后立即退出，不初始化任何服务或托盘。
+        if (!TryBecomePrimaryInstance())
+        {
+            Shutdown();
+            return;
+        }
+
         ShutdownMode = ShutdownMode.OnExplicitShutdown;
         WindowApi.InitializeDpi();
 
@@ -81,7 +99,100 @@ public partial class App : Application
 
         _viewModel?.Dispose();
         (_services as IDisposable)?.Dispose();
+        ReleaseSingleInstance();
         base.OnExit(e);
+    }
+
+    // ==== 单实例 ====
+    // 先创建激活事件再抢互斥体：即使第二实例抢先 Set，AutoReset 事件也会
+    // 保持已 signalling 状态，直到主实例注册等待后消费，不会丢失激活请求。
+    private bool TryBecomePrimaryInstance()
+    {
+        _activateEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ActivateEventName, out _);
+        _singleInstanceMutex = new Mutex(false, SingleInstanceMutexName, out _);
+
+        bool acquired;
+        try
+        {
+            acquired = _singleInstanceMutex.WaitOne(0, false);
+        }
+        catch (AbandonedMutexException)
+        {
+            // 上次进程异常退出遗留的互斥体，当前实例接管。
+            acquired = true;
+        }
+
+        if (!acquired)
+        {
+            _activateEvent.Set();
+            ReleaseSingleInstance();
+            return false;
+        }
+
+        _ownsSingleInstance = true;
+        _activateWait = ThreadPool.RegisterWaitForSingleObject(
+            _activateEvent,
+            static (state, _) =>
+            {
+                App app = (App)state!;
+                app.Dispatcher.Invoke(app.ActivateExistingWindow);
+            },
+            this,
+            Timeout.Infinite,
+            executeOnlyOnce: false);
+        return true;
+    }
+
+    private void ReleaseSingleInstance()
+    {
+        try
+        {
+            _activateWait?.Unregister(null);
+        }
+        catch
+        {
+            // 回调执行中注销失败不影响进程退出。
+        }
+
+        _activateWait = null;
+        _activateEvent?.Dispose();
+        _activateEvent = null;
+
+        if (_singleInstanceMutex is not null)
+        {
+            if (_ownsSingleInstance)
+            {
+                try
+                {
+                    _singleInstanceMutex.ReleaseMutex();
+                }
+                catch
+                {
+                    // 未持有或已释放时忽略。
+                }
+            }
+
+            _singleInstanceMutex.Dispose();
+            _singleInstanceMutex = null;
+            _ownsSingleInstance = false;
+        }
+    }
+
+    private void ActivateExistingWindow()
+    {
+        if (_islandWindow is null || _viewModel is null)
+        {
+            return;
+        }
+
+        if (!_islandWindow.IsVisible || _viewModel.Collapsed || _viewModel.HiddenForFullscreen)
+        {
+            _viewModel.RestoreFromTrayCommand.Execute(null);
+            return;
+        }
+
+        _islandWindow.Activate();
+        _islandWindow.Focus();
     }
 
     private void RegisterExceptionHooks(IErrorReportService error)
