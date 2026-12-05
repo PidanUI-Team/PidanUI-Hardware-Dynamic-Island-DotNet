@@ -238,7 +238,10 @@ public partial class IslandWindow : Window
 
         menu.Items.Add(new Separator());
         menu.Items.Add(Menu("上传轮换图…", _viewModel.UploadPhotosCommand));
-        menu.Items.Add(Menu("下一张图片", _viewModel.NextPhotoCommand));
+        MenuItem nextPhoto = Menu("下一张图片", _viewModel.NextPhotoCommand);
+        nextPhoto.SetBinding(MenuItem.IsEnabledProperty,
+            new System.Windows.Data.Binding(nameof(IslandViewModel.PhotoOn)));
+        menu.Items.Add(nextPhoto);
         menu.Items.Add(Menu("问题反馈 / 生成报告", _viewModel.OpenReportCommand));
         menu.Items.Add(new Separator());
         menu.Items.Add(Menu("收起为托盘图标", _viewModel.CollapseToTrayCommand));

@@ -1,3 +1,5 @@
+using MonitorModule.Models;
+
 namespace DynamicIsland.Models;
 
 /// <summary>读数格式化，口径对齐 Python 版 fmt_speed。</summary>
@@ -21,4 +23,24 @@ public static class Formatting
     }
 
     public static string Percent(double ratio) => $"{Math.Round(Math.Clamp(ratio, 0, 1) * 100):0}%";
+
+    /// <summary>托盘提示用的一次性快照摘要，不参与实时刷新。</summary>
+    public static string TraySummary(SampleSnapshot snapshot)
+    {
+        List<string> parts =
+        [
+            $"CPU {Percent(snapshot.CpuUsage)}",
+            $"内存 {Percent(snapshot.MemoryUsage)}",
+            $"GPU {(snapshot.GpuUsage.HasValue ? Percent(snapshot.GpuUsage.Value) : "—")}",
+            $"磁盘 {Percent(snapshot.DiskUsage)}",
+            $"网速 {Speed(snapshot.NetworkBytesPerSecond)}/s",
+        ];
+
+        if (snapshot.BatteryPercent.HasValue)
+        {
+            parts.Add($"电池 {Percent(snapshot.BatteryPercent.Value)}");
+        }
+
+        return string.Join(" · ", parts);
+    }
 }

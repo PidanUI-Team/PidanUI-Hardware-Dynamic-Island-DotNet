@@ -8,7 +8,9 @@ public interface ITrayService : IDisposable
         Action onSettings,
         Action onNextPhoto,
         Action onUpload,
-        Action onExit);
+        Action onExit,
+        Func<bool> canNextPhoto,
+        Func<string> tooltipText);
     void Show();
     void Hide();
 }

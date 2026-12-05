@@ -77,12 +77,7 @@ public sealed partial class IslandViewModel : ObservableObject
         ApplyPhoto();
         RefreshSeconds = _config.RefreshInterval;
         _sampling.Interval = TimeSpan.FromSeconds(RefreshSeconds);
-        PhotoIntervalIndex = _config.PhotoInterval switch
-        {
-            10 => 0,
-            60 => 2,
-            _ => 1,
-        };
+        PhotoIntervalSeconds = _config.PhotoInterval;
         FullscreenHide = _config.FullscreenHide;
         _fullscreen.IsEnabled = FullscreenHide;
         AutoStart = _autoStart.IsEnabled;
@@ -111,7 +106,7 @@ public sealed partial class IslandViewModel : ObservableObject
     [ObservableProperty] private bool autoStart;
     [ObservableProperty] private bool fullscreenHide;
     [ObservableProperty] private int refreshSeconds;
-    [ObservableProperty] private int photoIntervalIndex;
+    [ObservableProperty] private int photoIntervalSeconds;
     [ObservableProperty] private double fit = 1;
     [ObservableProperty] private double baseWidth = 500;
     [ObservableProperty] private double baseHeight = 54;
@@ -305,12 +300,7 @@ public sealed partial class IslandViewModel : ObservableObject
 
     private void OnConfigChanged()
     {
-        PhotoIntervalIndex = _config.PhotoInterval switch
-        {
-            10 => 0,
-            60 => 2,
-            _ => 1,
-        };
+        PhotoIntervalSeconds = _config.PhotoInterval;
 
         if (RefreshSeconds != _config.RefreshInterval)
         {

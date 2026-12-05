@@ -48,7 +48,7 @@ public sealed class ConfigService : IConfigService
         get
         {
             int value = ReadInt("photo_interval") ?? AppConstants.DefaultPhotoInterval;
-            return Math.Clamp(value, 2, 600);
+            return Math.Clamp(value, 5, 3600);
         }
     }
 
@@ -94,7 +94,7 @@ public sealed class ConfigService : IConfigService
 
     public void SetPhotoInterval(int seconds)
     {
-        int value = Math.Clamp(seconds, 2, 600);
+        int value = Math.Clamp(seconds, 5, 3600);
         if ((ReadInt("photo_interval") ?? AppConstants.DefaultPhotoInterval) == value)
         {
             return;

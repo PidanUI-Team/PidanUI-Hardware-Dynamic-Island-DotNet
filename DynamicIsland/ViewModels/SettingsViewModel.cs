@@ -29,8 +29,8 @@ public sealed partial class SettingsViewModel : ObservableObject
                     OnPropertyChanged(nameof(RefreshIndex));
                     OnPropertyChanged(nameof(RefreshSeconds));
                     break;
-                case nameof(IslandViewModel.PhotoIntervalIndex):
-                    OnPropertyChanged(nameof(PhotoIntervalIndex));
+                case nameof(IslandViewModel.PhotoIntervalSeconds):
+                    OnPropertyChanged(nameof(PhotoIntervalText));
                     break;
                 case nameof(IslandViewModel.PhotoOn):
                     OnPropertyChanged(nameof(PhotoOn));
@@ -52,7 +52,6 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     public IReadOnlyList<ThemeOption> Themes => _island.ThemeItems();
     public int[] RefreshRates => [1, 2, 5];
-    public int[] PhotoIntervals => [10, 25, 60];
 
     public ThemePalette Palette => _island.Palette;
     public string ProgramVersion => AppConstants.ProgramVersion;
@@ -100,16 +99,23 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
     }
 
-    public int PhotoIntervalIndex
+    /// <summary>手动输入秒数；非法输入在失焦时回退到当前有效值。</summary>
+    public string PhotoIntervalText
     {
-        get => _island.PhotoIntervalIndex;
+        get => _island.PhotoIntervalSeconds.ToString();
         set
         {
-            int[] intervals = PhotoIntervals;
-            if (value >= 0 && value < intervals.Length)
+            if (int.TryParse(value, out int seconds))
             {
-                SetPhotoIntervalCommand.Execute(intervals[value]);
+                seconds = Math.Clamp(seconds, 5, 3600);
+                if (seconds != _island.PhotoIntervalSeconds)
+                {
+                    SetPhotoIntervalCommand.Execute(seconds);
+                }
             }
+
+            // 无论输入是否合法，都把文本框拉回存储值。
+            OnPropertyChanged(nameof(PhotoIntervalText));
         }
     }
 
