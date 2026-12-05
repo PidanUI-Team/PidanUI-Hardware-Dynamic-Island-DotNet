@@ -230,6 +230,10 @@ public partial class App : Application
                 {
                     // 无法读取会话信息时继续通知；不依赖进程句柄完成激活。
                 }
+                catch
+                {
+                    // 其他异常
+                }
             }
         }
 
@@ -258,6 +262,10 @@ public partial class App : Application
                     _ = Dispatcher.BeginInvoke(ActivateMainWindow);
                 }
                 catch (InvalidOperationException) when (Dispatcher.HasShutdownStarted)
+                {
+                    return;
+                }
+                catch
                 {
                     return;
                 }
