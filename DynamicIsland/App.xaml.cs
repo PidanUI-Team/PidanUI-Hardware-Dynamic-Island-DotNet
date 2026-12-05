@@ -12,6 +12,7 @@ using DynamicIsland.ViewModels;
 using DynamicIsland.Views;
 using Microsoft.Extensions.DependencyInjection;
 using MonitorModule;
+using MonitorModule.Models;
 
 namespace DynamicIsland;
 
@@ -21,6 +22,9 @@ public partial class App : Application
     // Local\\ 前缀把互斥体限制在当前登录会话，避免跨用户串扰。
     private const string SingleInstanceMutexName = @"Local\PidanUI_Hardware_Dynamic_Island";
     private const string ActivationEventName = @"Local\PidanUI_Hardware_Dynamic_Island_Activate";
+
+    // 主实例在此记录自己的 PID；第二实例据此精确授予前台权限，避免按进程名误匹配同名进程。
+    private static readonly string PidFilePath = Path.Combine(AppContext.BaseDirectory, "single-instance.pid");
 
     private Mutex? _singleInstanceMutex;
     private EventWaitHandle? _activationEvent;
@@ -69,6 +73,7 @@ public partial class App : Application
         services.AddSingleton<IScaleService, DpiScaleService>();
         services.AddSingleton<IThemeService, ThemeService>();
         services.AddSingleton<ISamplingService, SamplingService>();
+        services.AddSingleton<IDeviceInfoService, DeviceInfoService>();
         services.AddSingleton<IFullscreenDetector>(_ => new FullscreenDetector(Dispatcher));
         services.AddSingleton<IAutoStartService, AutoStartService>();
         services.AddSingleton<IPhotoService, PhotoService>();
@@ -120,6 +125,7 @@ public partial class App : Application
 
         _viewModel?.Dispose();
         (_services as IDisposable)?.Dispose();
+        DeleteOwnerPid();
         ReleaseSingleInstanceMutex();
         base.OnExit(e);
     }
@@ -190,52 +196,124 @@ public partial class App : Application
                 return false;
             }
 
+            WriteOwnerPid();
             return true;
         }
         catch (AbandonedMutexException)
         {
             // WaitOne 抛出异常时当前进程已经接管被遗弃的互斥体。
+            if (_singleInstanceMutex is not null)
+            {
+                WriteOwnerPid();
+            }
+
             return _singleInstanceMutex is not null;
+        }
+    }
+
+    // ==== 主实例 PID 记录 ====
+    private void WriteOwnerPid()
+    {
+        try
+        {
+            File.WriteAllText(PidFilePath, Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+        catch
+        {
+            // 程序目录只读时写不进 PID 文件，第二实例会回退到进程名匹配。
+        }
+    }
+
+    private void DeleteOwnerPid()
+    {
+        try
+        {
+            File.Delete(PidFilePath);
+        }
+        catch
+        {
+            // 文件不存在或被占用时忽略；残留文件会因 PID 校验失败被忽略。
         }
     }
 
     private static void ActivateExistingInstance(EventWaitHandle activationEvent)
     {
-        string processName = Process.GetCurrentProcess().ProcessName;
         int currentSessionId = Process.GetCurrentProcess().SessionId;
-        foreach (Process process in Process.GetProcessesByName(processName))
+        int? pid = TryReadOwnerPid();
+        if (pid is int ownerPid && IsOwnerProcess(ownerPid, currentSessionId))
         {
-            using (process)
+            _ = WindowApi.AllowSetForegroundWindow((uint)ownerPid);
+        }
+        else
+        {
+            // PID 文件缺失或失效（目录只读 / 残留过期文件）时回退到同会话同进程名匹配。
+            string processName = Process.GetCurrentProcess().ProcessName;
+            foreach (Process process in Process.GetProcessesByName(processName))
             {
-                if (process.Id == Environment.ProcessId)
+                using (process)
                 {
-                    continue;
-                }
-
-                try
-                {
-                    if (process.SessionId == currentSessionId)
+                    if (process.Id == Environment.ProcessId)
                     {
-                        _ = WindowApi.AllowSetForegroundWindow((uint)process.Id);
-                        break;
+                        continue;
                     }
-                }
-                catch (InvalidOperationException)
-                {
-                    // 进程可能在枚举后退出；激活事件仍可由实际主实例处理。
-                }
-                catch (Win32Exception)
-                {
-                    // 无法读取会话信息时继续通知；不依赖进程句柄完成激活。
-                }
-                catch
-                {
-                    // 其他异常
+
+                    try
+                    {
+                        if (process.SessionId == currentSessionId)
+                        {
+                            _ = WindowApi.AllowSetForegroundWindow((uint)process.Id);
+                            break;
+                        }
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        // 进程可能在枚举后退出；激活事件仍可由实际主实例处理。
+                    }
+                    catch (Win32Exception)
+                    {
+                        // 无法读取会话信息时继续通知；不依赖进程句柄完成激活。
+                    }
+                    catch
+                    {
+                        // 其他异常
+                    }
                 }
             }
         }
 
         activationEvent.Set();
+    }
+
+    private static int? TryReadOwnerPid()
+    {
+        try
+        {
+            if (!File.Exists(PidFilePath))
+            {
+                return null;
+            }
+
+            string text = File.ReadAllText(PidFilePath).Trim();
+            return int.TryParse(text, System.Globalization.CultureInfo.InvariantCulture, out int pid) ? pid : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static bool IsOwnerProcess(int pid, int sessionId)
+    {
+        try
+        {
+            using Process process = Process.GetProcessById(pid);
+            return process.SessionId == sessionId
+                && process.ProcessName == Process.GetCurrentProcess().ProcessName;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private void StartActivationListener()

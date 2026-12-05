@@ -14,6 +14,9 @@ public sealed class PhotoService(IConfigService config, Dispatcher dispatcher) :
     private readonly DispatcherTimer _timer = new(TimeSpan.FromSeconds(config.PhotoInterval), DispatcherPriority.Background, OnTick, dispatcher);
     private string[] _files = [];
     private int _index;
+    // 解码代次：慢图解码完成时若已切换到下一张，直接丢弃，不覆盖当前图。
+    private int _decodeGeneration;
+    private ImageSource? _currentImage;
 
     public event EventHandler? Changed;
 
@@ -21,31 +24,8 @@ public sealed class PhotoService(IConfigService config, Dispatcher dispatcher) :
     public bool HasPhotos => _files.Length > 0;
     public int Count => _files.Length;
 
-    public ImageSource? CurrentImage
-    {
-        get
-        {
-            if (!HasPhotos)
-            {
-                return null;
-            }
-
-            try
-            {
-                BitmapImage image = new();
-                image.BeginInit();
-                image.CacheOption = BitmapCacheOption.OnLoad;
-                image.UriSource = new Uri(_files[_index % _files.Length], UriKind.Absolute);
-                image.EndInit();
-                image.Freeze();
-                return image;
-            }
-            catch
-            {
-                return null;
-            }
-        }
-    }
+    /// <summary>已解码的当前图（冻结）；后台解码完成后通过 Changed 通知刷新。</summary>
+    public ImageSource? CurrentImage => _currentImage;
 
     public string PhotoDirectory => Path.Combine(AppContext.BaseDirectory, AppConstants.PhotoFolder);
 
@@ -74,7 +54,7 @@ public sealed class PhotoService(IConfigService config, Dispatcher dispatcher) :
             _index = 0;
         }
 
-        Changed?.Invoke(this, EventArgs.Empty);
+        DecodeCurrent();
     }
 
     public void SetEnabled(bool enabled)
@@ -101,7 +81,15 @@ public sealed class PhotoService(IConfigService config, Dispatcher dispatcher) :
             _timer.Stop();
         }
 
-        Changed?.Invoke(this, EventArgs.Empty);
+        if (enabled)
+        {
+            DecodeCurrent();
+        }
+        else
+        {
+            // 关闭时只通知状态变化，不重新解码图片。
+            Changed?.Invoke(this, EventArgs.Empty);
+        }
     }
 
     public void SetInterval(int seconds)
@@ -118,7 +106,7 @@ public sealed class PhotoService(IConfigService config, Dispatcher dispatcher) :
         }
 
         _index = (_index + 1) % _files.Length;
-        Changed?.Invoke(this, EventArgs.Empty);
+        DecodeCurrent();
     }
 
     public async Task<int> UploadAsync(IEnumerable<string> files)
@@ -126,11 +114,19 @@ public sealed class PhotoService(IConfigService config, Dispatcher dispatcher) :
         int saved = 0;
         Directory.CreateDirectory(PhotoDirectory);
 
+        // 先扫一次目录确定起始编号，上传过程中递增，避免每张图都重扫目录。
+        int index = 1;
+        while (File.Exists(Path.Combine(PhotoDirectory, $"{index:D2}.png")))
+        {
+            index++;
+        }
+
         foreach (string file in files)
         {
             try
             {
-                string target = Path.Combine(PhotoDirectory, $"{NextIndex():D2}.png");
+                string target = Path.Combine(PhotoDirectory, $"{index:D2}.png");
+                index++;
                 await Task.Run(() => CropAndSave(file, target));
                 saved++;
             }
@@ -182,15 +178,48 @@ public sealed class PhotoService(IConfigService config, Dispatcher dispatcher) :
         encoder.Save(stream);
     }
 
-    private int NextIndex()
+    // ==== 异步解码 ====
+    // 解码在后台线程执行，完成后回到 UI 线程发布 Changed；UI 线程不再同步承担图片解码。
+    private void DecodeCurrent()
     {
-        int index = 1;
-        while (File.Exists(Path.Combine(PhotoDirectory, $"{index:D2}.png")))
+        int generation = ++_decodeGeneration;
+        if (!HasPhotos)
         {
-            index++;
+            _currentImage = null;
+            dispatcher.InvokeAsync(() => Changed?.Invoke(this, EventArgs.Empty));
+            return;
         }
 
-        return index;
+        string path = _files[_index % _files.Length];
+        _ = Task.Run(async () =>
+        {
+            ImageSource? image = TryLoadFrozen(path);
+            if (generation != Volatile.Read(ref _decodeGeneration))
+            {
+                return;
+            }
+
+            _currentImage = image;
+            await dispatcher.InvokeAsync(() => Changed?.Invoke(this, EventArgs.Empty));
+        });
+    }
+
+    private static ImageSource? TryLoadFrozen(string path)
+    {
+        try
+        {
+            BitmapImage image = new();
+            image.BeginInit();
+            image.CacheOption = BitmapCacheOption.OnLoad;
+            image.UriSource = new Uri(path, UriKind.Absolute);
+            image.EndInit();
+            image.Freeze();
+            return image;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private static void OnTick(object? sender, EventArgs e)

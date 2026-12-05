@@ -25,6 +25,10 @@ public sealed partial class IslandViewModel : ObservableObject
     private readonly IErrorReportService _error;
     private readonly ITrayService _tray;
     private bool _isTopmost;
+    // 后台采样频率快于 UI 消费能力时只保留最新一帧，避免 InvokeAsync 排队堆积旧快照。
+    private readonly object _sampleGate = new();
+    private SampleSnapshot? _pendingSnapshot;
+    private bool _applyScheduled;
 
     public IslandViewModel(
         ISamplingService sampling,
@@ -246,7 +250,34 @@ public sealed partial class IslandViewModel : ObservableObject
 
     // ==== 内部实现 ====
     private void OnSampleUpdated(object? sender, SampleUpdatedEventArgs args)
-        => _ui.InvokeAsync(() => ApplySnapshot(args.Snapshot));
+    {
+        lock (_sampleGate)
+        {
+            _pendingSnapshot = args.Snapshot;
+            if (_applyScheduled)
+            {
+                return;
+            }
+
+            _applyScheduled = true;
+        }
+
+        _ = _ui.InvokeAsync(() =>
+        {
+            SampleSnapshot? snapshot;
+            lock (_sampleGate)
+            {
+                snapshot = _pendingSnapshot;
+                _pendingSnapshot = null;
+                _applyScheduled = false;
+            }
+
+            if (snapshot is not null)
+            {
+                ApplySnapshot(snapshot);
+            }
+        });
+    }
 
     private void BuildColumns()
     {
@@ -272,6 +303,15 @@ public sealed partial class IslandViewModel : ObservableObject
 
     private void ApplySnapshot(SampleSnapshot snapshot)
     {
+        // 电池热插拔：硬件能力变化时重建列并重算宽度。
+        if (snapshot.BatteryPercent.HasValue != HasBattery)
+        {
+            HasBattery = snapshot.BatteryPercent.HasValue;
+            BuildColumns();
+            ApplyTheme();
+            UpdateScale();
+        }
+
         foreach (MetricColumnViewModel column in Columns)
         {
             switch (column.Kind)
@@ -291,7 +331,8 @@ public sealed partial class IslandViewModel : ObservableObject
                     break;
                 case MetricKind.Battery:
                     column.Update((snapshot.BatteryPercent ?? 0) / 100.0,
-                        snapshot.BatteryPercent is null ? "—" : $"{snapshot.BatteryPercent:0}%");
+                        snapshot.BatteryPercent is null ? "—"
+                            : $"{(snapshot.IsCharging ? "⚡" : string.Empty)}{snapshot.BatteryPercent:0}%");
                     break;
                 case MetricKind.Network:
                     double down = snapshot.NetworkDownloadBytesPerSecond;

@@ -37,7 +37,6 @@ public sealed partial class SettingsViewModel : ObservableObject
                 break;
             case nameof(IslandViewModel.RefreshSeconds):
                 OnPropertyChanged(nameof(RefreshIndex));
-                OnPropertyChanged(nameof(RefreshSeconds));
                 break;
             case nameof(IslandViewModel.PhotoIntervalSeconds):
                 OnPropertyChanged(nameof(PhotoIntervalText));
@@ -95,12 +94,6 @@ public sealed partial class SettingsViewModel : ObservableObject
         get => _island.ThemeItems().Any(item => item.Key == _island.Palette.Key)
             ? _island.Palette.Key
             : "dark";
-    }
-
-    public int RefreshSeconds
-    {
-        get => _island.RefreshSeconds;
-        set => SetRefreshRateCommand.Execute(value);
     }
 
     /// <summary>下拉框用索引绑定，避免 int 项与 SelectedValue 的类型不匹配。</summary>
