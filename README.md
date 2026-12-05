@@ -53,6 +53,34 @@ dotnet publish DynamicIsland/DynamicIsland.csproj -c Release -r win-x64 --self-c
 
 面向用户展示的版本号单独放在 `AppConstants.ProgramVersion`（当前 `1.0.0-rc1`），错误报告与设置面板都读取该值，不受构建时间影响。
 
+## 许可证结构
+
+本项目采用**双许可证结构**，按模块划分：
+
+| 模块 | 许可证 | 说明 |
+| --- | --- | --- |
+| `DynamicIsland`（界面模块） | **GPL v3** | 许可证全文见仓库根目录的 `LICENSE` |
+| `MonitorModule`（监控模块） | **MIT** | 许可证全文见 `MonitorModule/LICENSE` |
+
+- 仅 `DynamicIsland` 界面模块部分是《蛋仔派对》的二次创作，受 GPL v3 约束；`MonitorModule` 监控模块为独立的通用硬件采样类库，与《蛋仔派对》无关，按 MIT 单独授权。
+- 两个模块通过 `ProjectReference` 独立编译链接，不构成整体衍生，各自保留原有授权。在 `MonitorModule` 之外复用其代码时，遵循 MIT 即可；复用或修改 `DynamicIsland` 的代码，则需整体遵循 GPL v3。
+
+## 子模块注意事项
+
+`MonitorModule` 以 **Git 子模块**（submodule）形式引入，指向独立仓库 `ColdFieldObserver/Hardware-Monitor-Module`，有自己独立的提交历史、版本与许可证：
+
+- **克隆本仓库时**请使用 `git clone --recurse-submodules`；对已克隆的仓库补拉子模块用 `git submodule update --init --recursive`，否则 `MonitorModule` 目录为空，解决方案无法编译。
+- **不要在本仓库内直接修改 `MonitorModule` 的内容**：对其的改动应提交到子模块自身的仓库，再在本仓库中更新子模块指针（`git add MonitorModule` 后提交）。直接改动会导致子模块处于脏（dirty）状态且无法作为指针推送。
+- 子模块指向的提交以指针为准；拉取上游更新后记得同步：`git submodule update --remote MonitorModule`。
+- 子模块内代码仅遵循其 MIT 许可证，本仓库的 GPL v3 不覆盖、也不改变其授权范围。
+
 ## 已知限制
 
 多显示器仅按主屏计算；独占全屏游戏可能压过置顶；PDH `GPU Engine` 计数器缺失时 GPU 利用率静默降级为“—”，不会读取温度或调用厂商驱动。
+
+## 版权与免责声明
+
+- 仅界面模块（`DynamicIsland`，GPL v3 部分）为本项目对《蛋仔派对》的粉丝二次创作，非官方出品，禁止商业用途；监控模块（`MonitorModule`，MIT 部分）不涉及《蛋仔派对》相关内容。
+- 所有视觉元素均为重新绘制或从合法渠道获取，未使用游戏拆包/解包资源。
+- 《蛋仔派对》是网易游戏的注册商标，Windows 是微软公司的注册商标。
+- 本项目与网易、微软无任何隶属或赞助关系。
