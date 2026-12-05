@@ -49,7 +49,7 @@ public partial class App : Application
         // 提前创建激活事件，避免主实例取得互斥体后尚未建好窗口时漏掉激活请求。
         _activationEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ActivationEventName);
 
-        // 与 UseHelp 一致：抢不到互斥体就通知已有实例，然后退出。
+        // 抢不到互斥体就通知已有实例，然后退出。
         if (!TryAcquireSingleInstance())
         {
             ActivateExistingInstance(_activationEvent);
