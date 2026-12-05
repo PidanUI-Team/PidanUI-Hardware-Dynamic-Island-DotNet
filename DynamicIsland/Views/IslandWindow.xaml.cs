@@ -172,17 +172,26 @@ public partial class IslandWindow : Window
     {
         ContextMenu menu = new() { DataContext = _viewModel };
 
-        // 刷新频率改为折叠菜单，避免主菜单项过多。
+        // 刷新频率改为折叠菜单，避免主菜单项过多；对勾在菜单打开时标记当前生效的间隔。
         MenuItem refreshMenu = new() { Header = "刷新频率" };
-        refreshMenu.Items.Add(Menu("1 秒", _viewModel.SetRefreshRateCommand, 1));
-        refreshMenu.Items.Add(Menu("2 秒", _viewModel.SetRefreshRateCommand, 2));
-        refreshMenu.Items.Add(Menu("5 秒", _viewModel.SetRefreshRateCommand, 5));
+        List<(MenuItem Item, int Seconds)> refreshEntries =
+        [
+            (Menu("1 秒", _viewModel.SetRefreshRateCommand, 1), 1),
+            (Menu("2 秒", _viewModel.SetRefreshRateCommand, 2), 2),
+            (Menu("5 秒", _viewModel.SetRefreshRateCommand, 5), 5),
+        ];
+        foreach ((MenuItem item, _) in refreshEntries)
+        {
+            refreshMenu.Items.Add(item);
+        }
+
         menu.Items.Add(refreshMenu);
 
         // 多显卡机型提供逐卡切换显示；单卡（或名称枚举失败）不展示该菜单。
+        MenuItem? gpuMenu = null;
         if (_viewModel.HasMultipleGpus)
         {
-            MenuItem gpuMenu = new() { Header = "GPU 显示" };
+            gpuMenu = new() { Header = "GPU 显示" };
             gpuMenu.Items.Add(new MenuItem
             {
                 Header = "全部（取最大）",
@@ -202,17 +211,6 @@ public partial class IslandWindow : Window
                 });
             }
 
-            // 勾选状态不能绑定索引，菜单每次打开时同步。
-            menu.Opened += (_, _) =>
-            {
-                foreach (object item in gpuMenu.Items)
-                {
-                    if (item is MenuItem entry && entry.CommandParameter is int index)
-                    {
-                        entry.IsChecked = index == _viewModel.SelectedGpuIndex;
-                    }
-                }
-            };
             menu.Items.Add(gpuMenu);
         }
 
@@ -221,11 +219,41 @@ public partial class IslandWindow : Window
         MenuItem themeMenu = new() { Header = "主题" };
         themeMenu.SetBinding(MenuItem.IsEnabledProperty,
             new System.Windows.Data.Binding(nameof(IslandViewModel.CanChangeTheme)));
+        List<(MenuItem Item, string Key)> themeEntries = [];
         foreach (ThemeOption option in _viewModel.ThemeItems())
         {
-            themeMenu.Items.Add(Menu(option.Label, _viewModel.SetThemeCommand, option.Key));
+            MenuItem item = Menu(option.Label, _viewModel.SetThemeCommand, option.Key);
+            themeEntries.Add((item, option.Key));
+            themeMenu.Items.Add(item);
         }
+
         menu.Items.Add(themeMenu);
+
+        // 频率/主题/GPU 的对勾都取自 VM 状态，无法直接绑定，统一在每次打开菜单时同步。
+        menu.Opened += (_, _) =>
+        {
+            foreach ((MenuItem item, int seconds) in refreshEntries)
+            {
+                item.IsChecked = seconds == _viewModel.RefreshSeconds;
+            }
+
+            if (gpuMenu is not null)
+            {
+                foreach (object child in gpuMenu.Items)
+                {
+                    if (child is MenuItem entry && entry.CommandParameter is int index)
+                    {
+                        entry.IsChecked = index == _viewModel.SelectedGpuIndex;
+                    }
+                }
+            }
+
+            string themeKey = _viewModel.CurrentThemeKey;
+            foreach ((MenuItem item, string key) in themeEntries)
+            {
+                item.IsChecked = key == themeKey;
+            }
+        };
 
         MenuItem autoStart = new() { Header = "开机自启动" };
         autoStart.SetBinding(MenuItem.IsCheckedProperty,

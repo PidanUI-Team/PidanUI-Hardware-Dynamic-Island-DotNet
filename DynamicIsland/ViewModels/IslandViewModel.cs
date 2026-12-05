@@ -104,6 +104,9 @@ public sealed partial class IslandViewModel : ObservableObject
 
     public IReadOnlyList<ThemeOption> ThemeItems() => _theme.Themes;
 
+    /// <summary>当前生效的主题键；轮换图锁定深色时对勾应指向深色而非用户偏好。</summary>
+    public string CurrentThemeKey => _theme.IsLocked ? ThemeCatalog.Dark.Key : _theme.CurrentKey;
+
     /// <summary>轮换图模式锁定深色，此时不允许切换主题。</summary>
     public bool CanChangeTheme => !PhotoOn;
 
