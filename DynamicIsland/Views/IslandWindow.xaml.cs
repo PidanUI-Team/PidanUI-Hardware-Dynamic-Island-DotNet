@@ -36,8 +36,17 @@ public partial class IslandWindow : Window
                 Show();
             }
         };
-        _viewModel.HideRequested += Hide;
-        _viewModel.ShowRequested += Show;
+        _viewModel.HideRequested += () => SetCollapsedAppearance(true);
+        _viewModel.ShowRequested += () => SetCollapsedAppearance(false);
+
+        // 第二实例激活透明窗口时会触发 Activated，此时才真正恢复托盘折叠状态。
+        Activated += (_, _) =>
+        {
+            if (_viewModel.Collapsed || _viewModel.HiddenForFullscreen)
+            {
+                _viewModel.RestoreFromTrayCommand.Execute(null);
+            }
+        };
 
         BuildContextMenu();
         // 按住齿轮按钮时不做下沉反馈，避免与设置面板的打开动作叠加。
@@ -78,15 +87,32 @@ public partial class IslandWindow : Window
         _fullscreen.OwnerHandle = _handle;
     }
 
+    /// <summary>
+    /// 收进托盘时不销毁 HWND，只做全透明与忽略命中：
+    /// 第二实例靠 Process.MainWindowHandle 才能找到并激活它。
+    /// </summary>
+    private void SetCollapsedAppearance(bool collapsed)
+    {
+        if (collapsed)
+        {
+            Opacity = 0;
+            IsHitTestVisible = false;
+            return;
+        }
+
+        Opacity = 1;
+        IsHitTestVisible = true;
+        if (!IsVisible)
+        {
+            Show();
+        }
+    }
+
     private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(IslandViewModel.Fit) or nameof(IslandViewModel.BaseWidth))
         {
             Dispatcher.InvokeAsync(ApplyGeometry);
-        }
-        else if (e.PropertyName == nameof(IslandViewModel.IsTopmost))
-        {
-            Topmost = _viewModel.IsTopmost;
         }
     }
 
@@ -183,6 +209,8 @@ public partial class IslandWindow : Window
         menu.Items.Add(new Separator());
 
         MenuItem themeMenu = new() { Header = "主题" };
+        themeMenu.SetBinding(MenuItem.IsEnabledProperty,
+            new System.Windows.Data.Binding(nameof(IslandViewModel.CanChangeTheme)));
         foreach (ThemeOption option in _viewModel.ThemeItems())
         {
             themeMenu.Items.Add(Menu(option.Label, _viewModel.SetThemeCommand, option.Key));
@@ -212,7 +240,10 @@ public partial class IslandWindow : Window
 
         menu.Items.Add(new Separator());
         menu.Items.Add(Menu("上传轮换图…", _viewModel.UploadPhotosCommand));
-        menu.Items.Add(Menu("下一张图片", _viewModel.NextPhotoCommand));
+        MenuItem nextPhoto = Menu("下一张图片", _viewModel.NextPhotoCommand);
+        nextPhoto.SetBinding(MenuItem.IsEnabledProperty,
+            new System.Windows.Data.Binding(nameof(IslandViewModel.PhotoOn)));
+        menu.Items.Add(nextPhoto);
         menu.Items.Add(Menu("问题反馈 / 生成报告", _viewModel.OpenReportCommand));
         menu.Items.Add(new Separator());
         menu.Items.Add(Menu("收起为托盘图标", _viewModel.CollapseToTrayCommand));

@@ -1,0 +1,3 @@
+[submodule "MonitorModule"]
+	path = MonitorModule
+	url = https://github.com/PidanUI-Team/Hardware-Monitor-Module.git

@@ -4,7 +4,7 @@
 
 ## 项目结构
 
-- `MonitorModule`：纯采样类库（PDH / NVML / Win32），零 NuGet 依赖、零界面依赖。
+- `MonitorModule`：纯采样类库（PDH / Win32），零 NuGet 依赖、零界面依赖；GPU 监控只读取 PDH `GPU Engine` 利用率，不依赖 NVIDIA 驱动，也不读取温度。调用方式详见 [MonitorModule/README.md](MonitorModule/README.md)。
   - `ISamplingService` 同时提供 `SampleUpdated` 事件、`GetSnapshot()` 与 `CollectOnce()`，三者复用唯一 `CollectCore()`。
   - 系统 API 默认使用 `[LibraryImport]`；仅 `PdhGetFormattedCounterArrayW`（变长缓冲）保留 `[DllImport]`。
 - `DynamicIsland`：WPF 应用，包含配置、全屏检测、自启、主题、轮换、托盘、错误报告服务与全部界面。
@@ -27,30 +27,60 @@ dotnet publish DynamicIsland/DynamicIsland.csproj -c Release -r win-x64 --self-c
 ## 功能与交互
 
 - 顶部居中胶囊常驻显示 CPU / 内存 / GPU / 磁盘 / 网速；台式机自动隐藏电池列。
-- 四套主题（深色 / 粉白 / 冷白 / 薄荷），轮播图模式下临时锁定经典黑，退出后还原用户主题。
+- 四套主题（深色 / 粉白 / 冷白 / 薄荷），轮播图模式下临时锁定经典黑并禁用主题切换，退出后还原用户主题；轮换图上方叠加暗色蒙层，保证监控读数在亮色图片上仍清晰；轮换间隔可在设置里手动输入 5~3600 秒。
+- 单实例运行：用命名 Mutex 抢占；重复启动时第二个进程直接找到已存在进程的主窗口并调用 `SetForegroundWindow` 后退出。窗口置顶时不抢焦点；收进托盘时本窗仍保留原生句柄，第二实例激活它会触发主实例恢复显示。
 - 主胶囊可用鼠标左键拖动到任意位置；悬停形变已移除，仅保留按下时内容轻微下沉。齿轮打开设置；右键菜单覆盖主题、刷新频率、轮换、反馈与退出。
-- 「收起为托盘图标」使用系统托盘，不再有原版可拖拽的 mini 悬浮窗。
+- 「收起为托盘图标」使用系统托盘，不再有原版可拖拽的 mini 悬浮窗；托盘信息固定显示“灵动岛 · 硬件状态”；轮换图关闭时托盘与胶囊菜单里的“下一张图片”会置灰。
 - 旧 VBS 开机自启会迁移为启动文件夹 `.lnk`，避免双启。
 
 ## 数据与目录
 
-- 配置：`%LOCALAPPDATA%\LINDONG-EGGY\config.json`，只改 `theme` / `photos` / `photo_interval` 三键，其他键原样保留。
+- 配置：程序目录下的 `config.json`（与可执行文件同目录），持久化 `theme` / `photos` / `photo_interval` / `refresh_interval` / `fullscreen_hide` / `topmost`，其他键原样保留；不写注册表。开机自启状态由启动文件夹 `.lnk` 持久化（同样是文件）。
+- 启动时会探测程序目录写权限；不可写且当前不是管理员时，会自动以管理员身份重启一次（用户取消 UAC 则继续以原权限运行）。
 - 轮播图：程序目录旁外部 `carousel/*.png`，按 556:44 居中裁剪并输出 1200px 宽 PNG，不随程序打包。
 - 反馈地址：https://eggyui.mysxl.cn
 
 ## 版本与升级
 
-版本号在两个项目的 `AssemblyInfo.cs` 中集中维护：
+版本号在两个项目的 `AssemblyInfo.cs` 中集中维护，采用固定版本：
 
 ```csharp
-[assembly: AssemblyVersion("1.0.*")]
-[assembly: AssemblyFileVersion("1.0.*")]
+[assembly: AssemblyVersion("1.0.0.1")]
+[assembly: AssemblyFileVersion("1.0.0.1")]
 ```
 
-`1.0.*` 由编译器按构建时间填充 Build / Revision，便于升级识别。两个 csproj 已关闭 SDK 对应的版本属性自动生成并禁用确定性构建；如需发布固定版本，把 `*` 换成具体数字即可。
+发布新版本时直接修改这两处，并保持两个项目一致。两个 csproj 已关闭 SDK 对应的版本属性自动生成，避免与手写声明冲突。
 
-面向用户展示的版本号单独放在 `AppConstants.ProgramVersion`（当前 `1.0.0-rc1`），错误报告与设置面板都读取该值，不受构建时间影响。
+面向用户展示的版本号单独放在 `AppConstants.ProgramVersion`（当前 `1.0-rc2`），错误报告与设置面板都读取该值。
+
+## 许可证结构
+
+本项目采用**双许可证结构**，按模块划分：
+
+| 模块 | 许可证 | 说明 |
+| --- | --- | --- |
+| `DynamicIsland`（界面模块） | **GPL v3** | 许可证全文见仓库根目录的 `LICENSE-DynamicIsland` |
+| `MonitorModule`（监控模块） | **MIT** | 许可证全文见 `MonitorModule/LICENSE` |
+
+- 仅 `DynamicIsland` 界面模块部分是《蛋仔派对》的二次创作，受 GPL v3 约束；`MonitorModule` 监控模块为独立的通用硬件采样类库，与《蛋仔派对》无关，按 MIT 单独授权。
+- 两个模块通过 `ProjectReference` 独立编译链接，不构成整体衍生，各自保留原有授权。在 `MonitorModule` 之外复用其代码时，遵循 MIT 即可；复用或修改 `DynamicIsland` 的代码，则需整体遵循 GPL v3。
+
+## 子模块注意事项
+
+`MonitorModule` 以 **Git 子模块**（submodule）形式引入，指向独立仓库 `PidanUI-Team/Hardware-Monitor-Module`，有自己独立的提交历史、版本与许可证：
+
+- **克隆本仓库时**请使用 `git clone --recurse-submodules`；对已克隆的仓库补拉子模块用 `git submodule update --init --recursive`，否则 `MonitorModule` 目录为空，解决方案无法编译。
+- **不要在本仓库内直接修改 `MonitorModule` 的内容**：对其的改动应提交到子模块自身的仓库，再在本仓库中更新子模块指针（`git add MonitorModule` 后提交）。直接改动会导致子模块处于脏（dirty）状态且无法作为指针推送。
+- 子模块指向的提交以指针为准；拉取上游更新后记得同步：`git submodule update --remote MonitorModule`。
+- 子模块内代码仅遵循其 MIT 许可证，本仓库的 GPL v3 不覆盖、也不改变其授权范围。
 
 ## 已知限制
 
-多显示器仅按主屏计算；独占全屏游戏可能压过置顶；NVML 温度仅 NVIDIA 可用，PDH 计数器缺失时 GPU 利用率静默降级。
+多显示器仅按主屏计算；独占全屏游戏可能压过置顶；PDH `GPU Engine` 计数器缺失时 GPU 利用率静默降级为“—”，不会读取温度或调用厂商驱动。
+
+## 版权与免责声明
+
+- 仅界面模块（`DynamicIsland`，GPL v3 部分）为本项目对《蛋仔派对》的粉丝二次创作，非官方出品，禁止商业用途；监控模块（`MonitorModule`，MIT 部分）不涉及《蛋仔派对》相关内容。
+- 所有视觉元素均为重新绘制或从合法渠道获取，未使用游戏拆包/解包资源。
+- 《蛋仔派对》是网易游戏的注册商标，Windows 是微软公司的注册商标。
+- 本项目与网易、微软无任何隶属或赞助关系。

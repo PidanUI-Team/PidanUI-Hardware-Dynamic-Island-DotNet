@@ -9,7 +9,8 @@ using DynamicIsland.Themes;
 namespace DynamicIsland.Services;
 
 /// <summary>
-/// 旧配置兼容：只替换三个已知键，未知键原样写回；写盘采用临时文件原子替换。
+/// 旧配置兼容：只替换已知键，未知键原样写回；写盘采用临时文件原子替换。
+/// 所有设置都落在 config.json，不写注册表。
 /// </summary>
 public sealed class ConfigService : IConfigService
 {
@@ -22,10 +23,8 @@ public sealed class ConfigService : IConfigService
 
     public ConfigService()
     {
-        string folder = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            AppConstants.ConfigFolder);
-        ConfigPath = Path.Combine(folder, AppConstants.ConfigFile);
+        // 配置随程序放在安装目录，避免用户目录策略/权限差异；目录不可写时主程序会先提权。
+        ConfigPath = Path.Combine(AppContext.BaseDirectory, AppConstants.ConfigFile);
         _root = Load();
     }
 
@@ -49,9 +48,22 @@ public sealed class ConfigService : IConfigService
         get
         {
             int value = ReadInt("photo_interval") ?? AppConstants.DefaultPhotoInterval;
-            return Math.Clamp(value, 2, 600);
+            return Math.Clamp(value, 5, 3600);
         }
     }
+
+    public int RefreshInterval
+    {
+        get
+        {
+            int value = ReadInt("refresh_interval") ?? 1;
+            return value is 1 or 2 or 5 ? value : 1;
+        }
+    }
+
+    public bool FullscreenHide => ReadBool("fullscreen_hide") ?? false;
+
+    public bool Topmost => ReadBool("topmost") ?? true;
 
     public void SetTheme(string theme)
     {
@@ -82,13 +94,47 @@ public sealed class ConfigService : IConfigService
 
     public void SetPhotoInterval(int seconds)
     {
-        int value = Math.Clamp(seconds, 2, 600);
+        int value = Math.Clamp(seconds, 5, 3600);
         if ((ReadInt("photo_interval") ?? AppConstants.DefaultPhotoInterval) == value)
         {
             return;
         }
 
         _root["photo_interval"] = value;
+        SaveAndNotify();
+    }
+
+    public void SetRefreshInterval(int seconds)
+    {
+        int value = seconds is 1 or 2 or 5 ? seconds : 1;
+        if (RefreshInterval == value)
+        {
+            return;
+        }
+
+        _root["refresh_interval"] = value;
+        SaveAndNotify();
+    }
+
+    public void SetFullscreenHide(bool enabled)
+    {
+        if (FullscreenHide == enabled)
+        {
+            return;
+        }
+
+        _root["fullscreen_hide"] = enabled;
+        SaveAndNotify();
+    }
+
+    public void SetTopmost(bool enabled)
+    {
+        if (Topmost == enabled)
+        {
+            return;
+        }
+
+        _root["topmost"] = enabled;
         SaveAndNotify();
     }
 

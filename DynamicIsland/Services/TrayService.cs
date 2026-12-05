@@ -11,19 +11,23 @@ namespace DynamicIsland.Services;
 public sealed class TrayService : ITrayService
 {
     private TaskbarIcon? _icon;
+    private Func<bool>? _canNextPhoto;
+    private MenuItem? _nextPhotoItem;
 
     public void Initialize(
         Action onRestore,
         Action onSettings,
         Action onNextPhoto,
         Action onUpload,
-        Action onExit)
+        Action onExit,
+        Func<bool> canNextPhoto)
     {
         if (_icon is not null)
         {
             return;
         }
 
+        _canNextPhoto = canNextPhoto;
         _icon = new TaskbarIcon
         {
             ToolTipText = "灵动岛 · 硬件状态",
@@ -44,12 +48,21 @@ public sealed class TrayService : ITrayService
         menu.Items.Add(MenuItem("显示灵动岛", onRestore));
         menu.Items.Add(MenuItem("设置…", onSettings));
         menu.Items.Add(new Separator());
-        menu.Items.Add(MenuItem("下一张图片", onNextPhoto));
+        _nextPhotoItem = MenuItem("下一张图片", onNextPhoto);
+        menu.Items.Add(_nextPhotoItem);
         menu.Items.Add(MenuItem("上传轮换图…", onUpload));
         menu.Items.Add(new Separator());
         menu.Items.Add(MenuItem("退出", onExit));
         _icon.ContextMenu = menu;
         _icon.TrayMouseDoubleClick += (_, _) => onRestore();
+
+        _icon.PreviewTrayContextMenuOpen += (_, _) =>
+        {
+            if (_nextPhotoItem is not null)
+            {
+                _nextPhotoItem.IsEnabled = _canNextPhoto?.Invoke() ?? false;
+            }
+        };
     }
 
     public void Show()
@@ -66,6 +79,8 @@ public sealed class TrayService : ITrayService
     {
         _icon?.Dispose();
         _icon = null;
+        _nextPhotoItem = null;
+        _canNextPhoto = null;
     }
 
     private static MenuItem MenuItem(string header, Action action)
