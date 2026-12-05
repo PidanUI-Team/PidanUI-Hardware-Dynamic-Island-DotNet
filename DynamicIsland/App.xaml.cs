@@ -4,6 +4,7 @@ using System.IO;
 using System.Security.Principal;
 using System.Threading;
 using System.Windows;
+using System.Windows.Interop;
 using DynamicIsland.Native;
 using DynamicIsland.Services;
 using DynamicIsland.Services.Interfaces;
@@ -19,8 +20,13 @@ public partial class App : Application
 {
     // Local\\ 前缀把互斥体限制在当前登录会话，避免跨用户串扰。
     private const string SingleInstanceMutexName = @"Local\PidanUI_Hardware_Dynamic_Island";
+    private const string ActivationEventName = @"Local\PidanUI_Hardware_Dynamic_Island_Activate";
 
     private Mutex? _singleInstanceMutex;
+    private EventWaitHandle? _activationEvent;
+    private CancellationTokenSource? _activationListenerCancellation;
+    private Task? _activationListenerTask;
+    private bool _isExiting;
 
     private IServiceProvider? _services;
     private IslandViewModel? _viewModel;
@@ -40,14 +46,20 @@ public partial class App : Application
             return;
         }
 
-        // 与 UseHelp 一致：抢不到互斥体就直接激活已有进程，然后退出。
+        // 提前创建激活事件，避免主实例取得互斥体后尚未建好窗口时漏掉激活请求。
+        _activationEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ActivationEventName);
+
+        // 与 UseHelp 一致：抢不到互斥体就通知已有实例，然后退出。
         if (!TryAcquireSingleInstance())
         {
-            ActivateExistingInstance();
+            ActivateExistingInstance(_activationEvent);
+            _activationEvent.Dispose();
+            _activationEvent = null;
             Shutdown();
             return;
         }
 
+        StartActivationListener();
         ShutdownMode = ShutdownMode.OnExplicitShutdown;
         WindowApi.InitializeDpi();
 
@@ -97,6 +109,9 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        _isExiting = true;
+        StopActivationListener();
+
         if (_services is not null)
         {
             _services.GetRequiredService<ISamplingService>().Stop();
@@ -164,13 +179,13 @@ public partial class App : Application
     }
 
     // ==== 单实例 ====
-    // 与 UseHelp 同口径：构造时直接占有命名 Mutex，抢不到就说明已有实例。
+    // 对已存在的 Mutex 也尝试非阻塞获取，避免前一实例释放后对象句柄尚未销毁的竞争窗口。
     private bool TryAcquireSingleInstance()
     {
         try
         {
-            _singleInstanceMutex = new Mutex(true, SingleInstanceMutexName, out bool createdNew);
-            if (!createdNew)
+            _singleInstanceMutex = new Mutex(false, SingleInstanceMutexName, out _);
+            if (!_singleInstanceMutex.WaitOne(0))
             {
                 _singleInstanceMutex.Dispose();
                 _singleInstanceMutex = null;
@@ -179,55 +194,105 @@ public partial class App : Application
 
             return true;
         }
-        catch (AbandonedMutexException ex)
+        catch (AbandonedMutexException)
         {
-            // 上次异常退出遗留的互斥体；异常对象里的实例已由当前进程接管。
-            _singleInstanceMutex = ex.Mutex;
+            // WaitOne 抛出异常时当前进程已经接管被遗弃的互斥体。
             return _singleInstanceMutex is not null;
         }
     }
 
-    private static void ActivateExistingInstance()
+    private static void ActivateExistingInstance(EventWaitHandle activationEvent)
     {
         string processName = Process.GetCurrentProcess().ProcessName;
+        int currentSessionId = Process.GetCurrentProcess().SessionId;
         foreach (Process process in Process.GetProcessesByName(processName))
         {
-            if (process.Id == Environment.ProcessId)
+            using (process)
             {
-                continue;
-            }
+                if (process.Id == Environment.ProcessId)
+                {
+                    continue;
+                }
 
-            try
-            {
-                // 主实例可能刚启动或刚从托盘恢复，等输入初始化完成再取句柄。
-                _ = process.WaitForInputIdle(1000);
-            }
-            catch
-            {
-                // 没有消息循环的进程会抛异常，继续尝试读句柄。
-            }
-
-            nint handle = process.MainWindowHandle;
-            if (handle == nint.Zero)
-            {
                 try
                 {
-                    process.Refresh();
+                    if (process.SessionId == currentSessionId)
+                    {
+                        _ = WindowApi.AllowSetForegroundWindow((uint)process.Id);
+                        break;
+                    }
                 }
-                catch
+                catch (InvalidOperationException)
                 {
-                    // 进程已退出时忽略。
+                    // 进程可能在枚举后退出；激活事件仍可由实际主实例处理。
                 }
-
-                handle = process.MainWindowHandle;
-            }
-
-            if (handle != nint.Zero)
-            {
-                WindowApi.BringToFront(handle);
-                return;
+                catch (Win32Exception)
+                {
+                    // 无法读取会话信息时继续通知；不依赖进程句柄完成激活。
+                }
             }
         }
+
+        activationEvent.Set();
+    }
+
+    private void StartActivationListener()
+    {
+        _activationListenerCancellation = new CancellationTokenSource();
+        CancellationToken cancellationToken = _activationListenerCancellation.Token;
+        EventWaitHandle activationEvent = _activationEvent
+            ?? throw new InvalidOperationException("The activation event has not been initialized.");
+
+        _activationListenerTask = Task.Run(() =>
+        {
+            WaitHandle[] waitHandles = [activationEvent, cancellationToken.WaitHandle];
+            while (WaitHandle.WaitAny(waitHandles) == 0)
+            {
+                if (Dispatcher.HasShutdownStarted)
+                {
+                    return;
+                }
+
+                try
+                {
+                    _ = Dispatcher.BeginInvoke(ActivateMainWindow);
+                }
+                catch (InvalidOperationException) when (Dispatcher.HasShutdownStarted)
+                {
+                    return;
+                }
+            }
+        });
+    }
+
+    private void ActivateMainWindow()
+    {
+        if (_isExiting || _islandWindow is null || _viewModel is null)
+        {
+            return;
+        }
+
+        if (!_islandWindow.IsVisible || _viewModel.Collapsed || _viewModel.HiddenForFullscreen)
+        {
+            _viewModel.RestoreFromTrayCommand.Execute(null);
+            WindowApi.BringToFront(new WindowInteropHelper(_islandWindow).EnsureHandle());
+            return;
+        }
+
+        _islandWindow.Activate();
+        _islandWindow.Focus();
+        WindowApi.BringToFront(new WindowInteropHelper(_islandWindow).EnsureHandle());
+    }
+
+    private void StopActivationListener()
+    {
+        _activationListenerCancellation?.Cancel();
+        _activationListenerTask?.GetAwaiter().GetResult();
+        _activationListenerCancellation?.Dispose();
+        _activationListenerCancellation = null;
+        _activationListenerTask = null;
+        _activationEvent?.Dispose();
+        _activationEvent = null;
     }
 
     private void ReleaseSingleInstanceMutex()

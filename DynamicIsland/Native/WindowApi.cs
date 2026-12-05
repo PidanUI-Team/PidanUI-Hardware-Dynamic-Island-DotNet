@@ -17,6 +17,11 @@ internal static partial class WindowApi
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static partial bool SetForegroundWindow(nint window);
 
+    [LibraryImport("user32.dll", EntryPoint = "AllowSetForegroundWindow")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvStdcall)])]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool AllowSetForegroundWindow(uint processId);
+
     [LibraryImport("user32.dll", EntryPoint = "ShowWindowAsync")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvStdcall)])]
     [return: MarshalAs(UnmanagedType.Bool)]
