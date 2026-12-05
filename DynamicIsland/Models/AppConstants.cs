@@ -13,9 +13,6 @@ public static class AppConstants
     public const double TopOffset = 6;
     public const double MorphGrow = 7;
     public const double MorphWindowPad = 3;
-    public const double SpringK = 190;
-    public const double SpringD = 17;
-    public const double PressDip = 1.6;
 
     public const double FitRatio = 0.45;
     public const double FitMin = 0.75;
@@ -27,7 +24,7 @@ public static class AppConstants
     public const double NetworkFullScale = 10 * 1024 * 1024;
 
     /// <summary>面向用户展示的程序版本，与 AssemblyInfo 中的二进制版本分开维护。</summary>
-    public const string ProgramVersion = "1.0-rc2";
+    public const string ProgramVersion = "1.0-rc3";
 
     public const string FeedbackUrl = "https://eggyui.mysxl.cn";
     public const string RepositoryUrl = "https://github.com/PidanUI-Team/PidanUI-Hardware-Dynamic-Island-DotNet";
@@ -42,10 +39,10 @@ public static class AppConstants
         ("gpu", "GPU", 88),
         ("disk", "磁盘", 66),
         ("bat", "电池", 86),
-        ("net", "网速", 96),
+        ("net", "网速", 132),
     ];
 
-    /// <summary>按 Python 版 strip_width() 的口径计算总宽：无电池 500、有电池 596。</summary>
+    /// <summary>按列定义求和计算总宽；电池列由硬件能力决定是否计入。</summary>
     public static double StripWidth(bool hasBattery)
     {
         var columns = ActiveColumns(hasBattery);
@@ -56,7 +53,7 @@ public static class AppConstants
 
     /// <summary>
     /// 每列等宽，并把列间距计入列宽，让指标之间的间隔完全一致；
-    /// 总宽仍与 StripWidth() 保持 500 / 596 DIP 不变。
+    /// 总宽与 StripWidth() 保持一致。
     /// </summary>
     public static double ColumnWidth(bool hasBattery)
     {

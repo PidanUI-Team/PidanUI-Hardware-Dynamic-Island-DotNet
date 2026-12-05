@@ -7,6 +7,9 @@ namespace DynamicIsland.Views.Controls;
 /// <summary>矢量圆环进度：替代 Python 版 4x/6x 超采样位图。</summary>
 public sealed class RingGauge : Control
 {
+    // 画笔只在画刷/粗细变化时重建，避免每次 OnRender 都新分配。
+    private Pen? _trackPen;
+    private Pen? _accentPen;
     public static readonly DependencyProperty ValueProperty = DependencyProperty.Register(
         nameof(Value), typeof(double), typeof(RingGauge),
         new FrameworkPropertyMetadata(0.0, FrameworkPropertyMetadataOptions.AffectsRender));
@@ -59,11 +62,7 @@ public sealed class RingGauge : Control
 
         double radius = (size - Thickness) / 2;
         Point center = new(ActualWidth / 2, ActualHeight / 2);
-        Pen trackPen = new(TrackBrush, Thickness)
-        {
-            StartLineCap = PenLineCap.Round,
-            EndLineCap = PenLineCap.Round,
-        };
+        Pen trackPen = GetOrCreatePen(TrackBrush, Thickness, ref _trackPen);
         drawingContext.DrawEllipse(null, trackPen, center, radius, radius);
 
         double value = Math.Clamp(Value, 0, 1);
@@ -84,12 +83,28 @@ public sealed class RingGauge : Control
             context.ArcTo(end, new Size(radius, radius), 0, sweep > 180, SweepDirection.Clockwise, true, false);
         }
 
-        Pen accentPen = new(AccentBrush, Thickness)
-        {
-            StartLineCap = PenLineCap.Round,
-            EndLineCap = PenLineCap.Round,
-        };
+        Pen accentPen = GetOrCreatePen(AccentBrush, Thickness, ref _accentPen);
         drawingContext.DrawGeometry(null, accentPen, geometry);
+    }
+
+    private static Pen GetOrCreatePen(Brush brush, double thickness, ref Pen? cache)
+    {
+        if (cache is null || cache.Thickness != thickness || !ReferenceEquals(cache.Brush, brush))
+        {
+            Pen pen = new(brush, thickness)
+            {
+                StartLineCap = PenLineCap.Round,
+                EndLineCap = PenLineCap.Round,
+            };
+            if (brush.IsFrozen)
+            {
+                pen.Freeze();
+            }
+
+            cache = pen;
+        }
+
+        return cache;
     }
 
     private static Point PointAt(Point center, double radius, double degrees)

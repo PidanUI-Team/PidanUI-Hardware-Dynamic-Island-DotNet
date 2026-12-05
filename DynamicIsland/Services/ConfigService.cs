@@ -15,6 +15,8 @@ namespace DynamicIsland.Services;
 public sealed class ConfigService : IConfigService
 {
     private readonly JsonObject _root;
+    // 原始文件存在但无法解析时置位，首次写盘前先备份原文件，避免手工维护的未知内容丢失。
+    private bool _backupOriginalBeforeSave;
     private readonly JsonSerializerOptions _options = new()
     {
         WriteIndented = false,
@@ -41,7 +43,7 @@ public sealed class ConfigService : IConfigService
         }
     }
 
-    public bool Photos => ReadBool("photos") ?? true;
+    public bool Photos => ReadBool("photos") ?? false;
 
     public int PhotoInterval
     {
@@ -148,11 +150,19 @@ public sealed class ConfigService : IConfigService
                 return new JsonObject();
             }
 
-            return JsonNode.Parse(File.ReadAllText(ConfigPath)) as JsonObject ?? new JsonObject();
+            if (JsonNode.Parse(File.ReadAllText(ConfigPath)) is not JsonObject root)
+            {
+                // 文件存在但不是合法 JSON 对象。
+                _backupOriginalBeforeSave = true;
+                return new JsonObject();
+            }
+
+            return root;
         }
         catch
         {
-            // 损坏的配置不立即覆盖，等用户首次改动时才原子写回。
+            // 读取失败（文件被占用 / IO 错误）同样先标记备份。
+            _backupOriginalBeforeSave = true;
             return new JsonObject();
         }
     }
@@ -183,6 +193,20 @@ public sealed class ConfigService : IConfigService
             if (!string.IsNullOrEmpty(folder))
             {
                 Directory.CreateDirectory(folder);
+            }
+
+            if (_backupOriginalBeforeSave)
+            {
+                try
+                {
+                    File.Copy(ConfigPath, ConfigPath + ".bak", overwrite: true);
+                }
+                catch
+                {
+                    // 备份失败不阻塞保存。
+                }
+
+                _backupOriginalBeforeSave = false;
             }
 
             string temp = ConfigPath + ".tmp";

@@ -15,10 +15,6 @@ public partial class IslandWindow : Window
     private readonly IslandViewModel _viewModel;
     private readonly IFullscreenDetector _fullscreen;
     private nint _handle;
-    private double _pressX;
-    private double _pressVelocity;
-    private bool _pressed;
-    private double _lastFrameTime;
     private bool _positioned;
 
     public IslandWindow(IslandViewModel viewModel, IFullscreenDetector fullscreen)
@@ -40,21 +36,16 @@ public partial class IslandWindow : Window
         _viewModel.ShowRequested += () => SetCollapsedAppearance(false);
 
         // 第二实例激活透明窗口时会触发 Activated，此时才真正恢复托盘折叠状态。
+        // 全屏隐藏状态不走这里，保持隐藏，等检测器在退出全屏后恢复。
         Activated += (_, _) =>
         {
-            if (_viewModel.Collapsed || _viewModel.HiddenForFullscreen)
+            if (_viewModel.Collapsed)
             {
                 _viewModel.RestoreFromTrayCommand.Execute(null);
             }
         };
 
         BuildContextMenu();
-        // 按住齿轮按钮时不做下沉反馈，避免与设置面板的打开动作叠加。
-        PreviewMouseLeftButtonDown += (_, args) =>
-        {
-            _pressed = !IsButtonSource(args.OriginalSource as DependencyObject);
-        };
-        PreviewMouseLeftButtonUp += (_, _) => _pressed = false;
 
         // ==== 拖动 ====
         // 齿轮按钮保留自己的点击命令，其余区域拖动整个窗口。
@@ -65,10 +56,8 @@ public partial class IslandWindow : Window
                 return;
             }
 
-            _pressed = false;
             DragMove();
         };
-        MouseLeave += (_, _) => _pressed = false;
 
         SourceInitialized += OnSourceInitialized;
         InnerGrid.SizeChanged += (_, _) => UpdateInnerClip();
@@ -76,9 +65,7 @@ public partial class IslandWindow : Window
         {
             ApplyGeometry();
             UpdateInnerClip();
-            CompositionTarget.Rendering += OnRendering;
         };
-        Unloaded += (_, _) => CompositionTarget.Rendering -= OnRendering;
     }
 
     private void OnSourceInitialized(object? sender, EventArgs e)
@@ -114,6 +101,11 @@ public partial class IslandWindow : Window
         {
             Dispatcher.InvokeAsync(ApplyGeometry);
         }
+        else if (e.PropertyName is nameof(IslandViewModel.HiddenForFullscreen))
+        {
+            // 全屏隐藏复用托盘折叠的外观（全透明 + 忽略命中），保留 HWND 供第二实例激活。
+            SetCollapsedAppearance(_viewModel.HiddenForFullscreen || _viewModel.Collapsed);
+        }
     }
 
     private void ApplyGeometry()
@@ -129,29 +121,7 @@ public partial class IslandWindow : Window
             _positioned = true;
         }
 
-        UpdateRegion(AppConstants.StripHeight);
-    }
-
-    // ==== 按下手感 ====
-    // 悬停形变已移除；这里只保留按下时内容轻微下沉，不改动窗口高度。
-    private void OnRendering(object? sender, EventArgs e)
-    {
-        double now = ((RenderingEventArgs)e).RenderingTime.TotalSeconds;
-        double dt = _lastFrameTime <= 0 ? 0.016 : Math.Clamp(now - _lastFrameTime, 0.008, 0.032);
-        _lastFrameTime = now;
-
-        double pressTarget = _pressed ? 1 : 0;
-        _pressVelocity += ((pressTarget - _pressX) * AppConstants.SpringK - _pressVelocity * AppConstants.SpringD) * dt;
-        _pressX += _pressVelocity * dt;
-
-        if (Math.Abs(_pressX - pressTarget) < 0.004 && Math.Abs(_pressVelocity) < 0.04)
-        {
-            _pressX = pressTarget;
-            _pressVelocity = 0;
-        }
-
-        double offset = AppConstants.PressDip * Math.Clamp(_pressX, 0, 1.1);
-        BodyGrid.RenderTransform = new TranslateTransform(0, offset);
+        UpdateRegion(AppConstants.StripHeight * fit);
     }
 
     // ==== 轮换图圆角 ====
@@ -185,10 +155,12 @@ public partial class IslandWindow : Window
             int width = Math.Max(1, (int)Math.Ceiling((Width - 2) * dip));
             int height = Math.Max(1, (int)Math.Ceiling(visibleHeight * dip));
             int radius = height / 2;
-            WindowApi.SetWindowRgn(
-                _handle,
-                WindowApi.CreateRoundRectRgn(0, 0, width, height, radius, radius),
-                true);
+            nint region = WindowApi.CreateRoundRectRgn(0, 0, width, height, radius, radius);
+            if (WindowApi.SetWindowRgn(_handle, region, true) == 0)
+            {
+                // 设置失败时窗口不接管区域句柄，必须手动释放，否则泄漏 GDI 对象。
+                _ = WindowApi.DeleteObject(region);
+            }
         }
         catch
         {
@@ -200,22 +172,88 @@ public partial class IslandWindow : Window
     {
         ContextMenu menu = new() { DataContext = _viewModel };
 
-        // 刷新频率改为折叠菜单，避免主菜单项过多。
+        // 刷新频率改为折叠菜单，避免主菜单项过多；对勾在菜单打开时标记当前生效的间隔。
         MenuItem refreshMenu = new() { Header = "刷新频率" };
-        refreshMenu.Items.Add(Menu("1 秒", _viewModel.SetRefreshRateCommand, 1));
-        refreshMenu.Items.Add(Menu("2 秒", _viewModel.SetRefreshRateCommand, 2));
-        refreshMenu.Items.Add(Menu("5 秒", _viewModel.SetRefreshRateCommand, 5));
+        List<(MenuItem Item, int Seconds)> refreshEntries =
+        [
+            (Menu("1 秒", _viewModel.SetRefreshRateCommand, 1), 1),
+            (Menu("2 秒", _viewModel.SetRefreshRateCommand, 2), 2),
+            (Menu("5 秒", _viewModel.SetRefreshRateCommand, 5), 5),
+        ];
+        foreach ((MenuItem item, _) in refreshEntries)
+        {
+            refreshMenu.Items.Add(item);
+        }
+
         menu.Items.Add(refreshMenu);
+
+        // 多显卡机型提供逐卡切换显示；单卡（或名称枚举失败）不展示该菜单。
+        MenuItem? gpuMenu = null;
+        if (_viewModel.HasMultipleGpus)
+        {
+            gpuMenu = new() { Header = "GPU 显示" };
+            gpuMenu.Items.Add(new MenuItem
+            {
+                Header = "全部（取最大）",
+                IsCheckable = true,
+                Command = _viewModel.SelectGpuCommand,
+                CommandParameter = -1,
+            });
+            IReadOnlyList<string> gpuNames = _viewModel.GpuNames;
+            for (int i = 0; i < gpuNames.Count; i++)
+            {
+                gpuMenu.Items.Add(new MenuItem
+                {
+                    Header = $"GPU {i} · {gpuNames[i]}",
+                    IsCheckable = true,
+                    Command = _viewModel.SelectGpuCommand,
+                    CommandParameter = i,
+                });
+            }
+
+            menu.Items.Add(gpuMenu);
+        }
+
         menu.Items.Add(new Separator());
 
         MenuItem themeMenu = new() { Header = "主题" };
         themeMenu.SetBinding(MenuItem.IsEnabledProperty,
             new System.Windows.Data.Binding(nameof(IslandViewModel.CanChangeTheme)));
+        List<(MenuItem Item, string Key)> themeEntries = [];
         foreach (ThemeOption option in _viewModel.ThemeItems())
         {
-            themeMenu.Items.Add(Menu(option.Label, _viewModel.SetThemeCommand, option.Key));
+            MenuItem item = Menu(option.Label, _viewModel.SetThemeCommand, option.Key);
+            themeEntries.Add((item, option.Key));
+            themeMenu.Items.Add(item);
         }
+
         menu.Items.Add(themeMenu);
+
+        // 频率/主题/GPU 的对勾都取自 VM 状态，无法直接绑定，统一在每次打开菜单时同步。
+        menu.Opened += (_, _) =>
+        {
+            foreach ((MenuItem item, int seconds) in refreshEntries)
+            {
+                item.IsChecked = seconds == _viewModel.RefreshSeconds;
+            }
+
+            if (gpuMenu is not null)
+            {
+                foreach (object child in gpuMenu.Items)
+                {
+                    if (child is MenuItem entry && entry.CommandParameter is int index)
+                    {
+                        entry.IsChecked = index == _viewModel.SelectedGpuIndex;
+                    }
+                }
+            }
+
+            string themeKey = _viewModel.CurrentThemeKey;
+            foreach ((MenuItem item, string key) in themeEntries)
+            {
+                item.IsChecked = key == themeKey;
+            }
+        };
 
         MenuItem autoStart = new() { Header = "开机自启动" };
         autoStart.SetBinding(MenuItem.IsCheckedProperty,

@@ -24,7 +24,12 @@ public sealed partial class IslandViewModel : ObservableObject
     private readonly IAutoStartService _autoStart;
     private readonly IErrorReportService _error;
     private readonly ITrayService _tray;
+    private readonly IDeviceInfoService _deviceInfo;
     private bool _isTopmost;
+    // 后台采样频率快于 UI 消费能力时只保留最新一帧，避免 InvokeAsync 排队堆积旧快照。
+    private readonly object _sampleGate = new();
+    private SampleSnapshot? _pendingSnapshot;
+    private bool _applyScheduled;
 
     public IslandViewModel(
         ISamplingService sampling,
@@ -35,7 +40,8 @@ public sealed partial class IslandViewModel : ObservableObject
         IFullscreenDetector fullscreen,
         IAutoStartService autoStart,
         IErrorReportService error,
-        ITrayService tray)
+        ITrayService tray,
+        IDeviceInfoService deviceInfo)
     {
         _ui = System.Windows.Application.Current.Dispatcher;
         _sampling = sampling;
@@ -47,6 +53,7 @@ public sealed partial class IslandViewModel : ObservableObject
         _autoStart = autoStart;
         _error = error;
         _tray = tray;
+        _deviceInfo = deviceInfo;
         _isTopmost = config.Topmost;
 
         _sampling.SampleUpdated += OnSampleUpdated;
@@ -97,6 +104,9 @@ public sealed partial class IslandViewModel : ObservableObject
 
     public IReadOnlyList<ThemeOption> ThemeItems() => _theme.Themes;
 
+    /// <summary>当前生效的主题键；轮换图锁定深色时对勾应指向深色而非用户偏好。</summary>
+    public string CurrentThemeKey => _theme.IsLocked ? ThemeCatalog.Dark.Key : _theme.CurrentKey;
+
     /// <summary>轮换图模式锁定深色，此时不允许切换主题。</summary>
     public bool CanChangeTheme => !PhotoOn;
 
@@ -126,6 +136,29 @@ public sealed partial class IslandViewModel : ObservableObject
             {
                 _config.SetTopmost(value);
             }
+        }
+    }
+
+    /// <summary>当前显示占用率的 GPU 索引；-1 表示自动取全部卡中最大值（默认口径）。</summary>
+    [ObservableProperty] private int selectedGpuIndex = -1;
+
+    /// <summary>硬件适配器名称列表，顺序与采样快照的 GpuUsages 索引一致。</summary>
+    public IReadOnlyList<string> GpuNames => _deviceInfo.GpuNames;
+
+    public bool HasMultipleGpus => _deviceInfo.GpuNames.Count > 1;
+
+    /// <summary>切换显示某块 GPU 的占用率；单卡机器不展示切换入口。</summary>
+    [RelayCommand]
+    private void SelectGpu(int index)
+    {
+        SelectedGpuIndex = index;
+        try
+        {
+            ApplySnapshot(_sampling.GetSnapshot());
+        }
+        catch
+        {
+            // 缓存尚未就绪时等下一拍刷新即可。
         }
     }
 
@@ -229,8 +262,15 @@ public sealed partial class IslandViewModel : ObservableObject
     private void RestoreFromTray()
     {
         Collapsed = false;
-        HiddenForFullscreen = false;
         _tray.Hide();
+        if (_fullscreen.IsFullscreen)
+        {
+            // 仍处于全屏时保持隐藏，避免胶囊弹回全屏上层；退出全屏后由检测器恢复。
+            HiddenForFullscreen = true;
+            return;
+        }
+
+        HiddenForFullscreen = false;
         ShowRequested?.Invoke();
     }
 
@@ -239,12 +279,39 @@ public sealed partial class IslandViewModel : ObservableObject
 
     // ==== 内部实现 ====
     private void OnSampleUpdated(object? sender, SampleUpdatedEventArgs args)
-        => _ui.InvokeAsync(() => ApplySnapshot(args.Snapshot));
+    {
+        lock (_sampleGate)
+        {
+            _pendingSnapshot = args.Snapshot;
+            if (_applyScheduled)
+            {
+                return;
+            }
+
+            _applyScheduled = true;
+        }
+
+        _ = _ui.InvokeAsync(() =>
+        {
+            SampleSnapshot? snapshot;
+            lock (_sampleGate)
+            {
+                snapshot = _pendingSnapshot;
+                _pendingSnapshot = null;
+                _applyScheduled = false;
+            }
+
+            if (snapshot is not null)
+            {
+                ApplySnapshot(snapshot);
+            }
+        });
+    }
 
     private void BuildColumns()
     {
         Columns.Clear();
-        // 等宽列 + 计入列宽的间距，保证相邻指标间隔一致，总宽仍为 500 / 596 DIP。
+        // 等宽列 + 计入列宽的间距，保证相邻指标间隔一致。
         double uniformWidth = AppConstants.ColumnWidth(HasBattery);
         IEnumerable<(string Key, string Label, double Width)> columns = AppConstants.AllColumns
             .Where(column => HasBattery || column.Key != "bat");
@@ -265,6 +332,15 @@ public sealed partial class IslandViewModel : ObservableObject
 
     private void ApplySnapshot(SampleSnapshot snapshot)
     {
+        // 电池热插拔：硬件能力变化时重建列并重算宽度。
+        if (snapshot.BatteryPercent.HasValue != HasBattery)
+        {
+            HasBattery = snapshot.BatteryPercent.HasValue;
+            BuildColumns();
+            ApplyTheme();
+            UpdateScale();
+        }
+
         foreach (MetricColumnViewModel column in Columns)
         {
             switch (column.Kind)
@@ -276,20 +352,27 @@ public sealed partial class IslandViewModel : ObservableObject
                     column.Update(snapshot.MemoryUsage, Formatting.Percent(snapshot.MemoryUsage));
                     break;
                 case MetricKind.Gpu:
-                    column.Update(snapshot.GpuUsage ?? 0,
-                        snapshot.GpuUsage is null ? "—" : Formatting.Percent(snapshot.GpuUsage.Value));
+                    double? gpuUsage = SelectedGpuIndex is >= 0 && SelectedGpuIndex < snapshot.GpuUsages.Count
+                        ? snapshot.GpuUsages[SelectedGpuIndex]
+                        : snapshot.MaxGpuUsage;
+                    column.Update(gpuUsage ?? 0,
+                        gpuUsage is null ? "—" : Formatting.Percent(gpuUsage.Value));
                     break;
                 case MetricKind.Disk:
                     column.Update(snapshot.DiskUsage, Formatting.Percent(snapshot.DiskUsage));
                     break;
                 case MetricKind.Battery:
                     column.Update((snapshot.BatteryPercent ?? 0) / 100.0,
-                        snapshot.BatteryPercent is null ? "—" : $"{snapshot.BatteryPercent:0}%");
+                        snapshot.BatteryPercent is null ? "—"
+                            : $"{(snapshot.IsCharging ? "⚡" : string.Empty)}{snapshot.BatteryPercent:0}%");
                     break;
                 case MetricKind.Network:
+                    double down = snapshot.NetworkDownloadBytesPerSecond;
+                    double up = snapshot.NetworkUploadBytesPerSecond;
+                    // 圆环取两个方向中较大者，避免只看合计时低估占用。
                     column.Update(
-                        Math.Min(1, snapshot.NetworkBytesPerSecond / AppConstants.NetworkFullScale),
-                        Formatting.Speed(snapshot.NetworkBytesPerSecond));
+                        Math.Max(down, up) / AppConstants.NetworkFullScale,
+                        $"↓{Formatting.Speed(down)} ↑{Formatting.Speed(up)}");
                     break;
             }
         }

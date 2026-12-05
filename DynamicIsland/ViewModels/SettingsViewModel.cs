@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Windows.Input;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -11,42 +12,49 @@ namespace DynamicIsland.ViewModels;
 public sealed partial class SettingsViewModel : ObservableObject
 {
     private readonly IslandViewModel _island;
+    private readonly PropertyChangedEventHandler _onIslandPropertyChanged;
 
     public SettingsViewModel(IslandViewModel island)
     {
         _island = island;
         // ==== 共享状态同步 ====
         // 面板与主窗共用 IslandViewModel，后台采样或右键操作后必须通知面板刷新。
-        _island.PropertyChanged += (_, args) =>
+        // 面板关闭时由 Detach() 退订，避免每次打开都向长生命周期的主 VM 挂一个新处理器。
+        _onIslandPropertyChanged = OnIslandPropertyChanged;
+        _island.PropertyChanged += _onIslandPropertyChanged;
+    }
+
+    /// <summary>设置窗口关闭时调用，退订主 VM 的属性通知。</summary>
+    public void Detach() => _island.PropertyChanged -= _onIslandPropertyChanged;
+
+    private void OnIslandPropertyChanged(object? sender, PropertyChangedEventArgs args)
+    {
+        switch (args.PropertyName)
         {
-            switch (args.PropertyName)
-            {
-                case nameof(IslandViewModel.Palette):
-                    OnPropertyChanged(nameof(Palette));
-                    OnPropertyChanged(nameof(SelectedThemeIndex));
-                    break;
-                case nameof(IslandViewModel.RefreshSeconds):
-                    OnPropertyChanged(nameof(RefreshIndex));
-                    OnPropertyChanged(nameof(RefreshSeconds));
-                    break;
-                case nameof(IslandViewModel.PhotoIntervalSeconds):
-                    OnPropertyChanged(nameof(PhotoIntervalText));
-                    break;
-                case nameof(IslandViewModel.PhotoOn):
-                    OnPropertyChanged(nameof(PhotoOn));
-                    OnPropertyChanged(nameof(CanChangeTheme));
-                    break;
-                case nameof(IslandViewModel.AutoStart):
-                    OnPropertyChanged(nameof(AutoStart));
-                    break;
-                case nameof(IslandViewModel.FullscreenHide):
-                    OnPropertyChanged(nameof(FullscreenHide));
-                    break;
-                case nameof(IslandViewModel.IsTopmost):
-                    OnPropertyChanged(nameof(IsTopmost));
-                    break;
-            }
-        };
+            case nameof(IslandViewModel.Palette):
+                OnPropertyChanged(nameof(Palette));
+                OnPropertyChanged(nameof(SelectedThemeIndex));
+                break;
+            case nameof(IslandViewModel.RefreshSeconds):
+                OnPropertyChanged(nameof(RefreshIndex));
+                break;
+            case nameof(IslandViewModel.PhotoIntervalSeconds):
+                OnPropertyChanged(nameof(PhotoIntervalText));
+                break;
+            case nameof(IslandViewModel.PhotoOn):
+                OnPropertyChanged(nameof(PhotoOn));
+                OnPropertyChanged(nameof(CanChangeTheme));
+                break;
+            case nameof(IslandViewModel.AutoStart):
+                OnPropertyChanged(nameof(AutoStart));
+                break;
+            case nameof(IslandViewModel.FullscreenHide):
+                OnPropertyChanged(nameof(FullscreenHide));
+                break;
+            case nameof(IslandViewModel.IsTopmost):
+                OnPropertyChanged(nameof(IsTopmost));
+                break;
+        }
     }
 
     public event Action? CloseRequested;
@@ -59,7 +67,19 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     public int SelectedThemeIndex
     {
-        get => Array.FindIndex(Themes.ToArray(), item => item.Key == CurrentThemeKey);
+        get
+        {
+            string key = CurrentThemeKey;
+            for (int i = 0; i < Themes.Count; i++)
+            {
+                if (Themes[i].Key == key)
+                {
+                    return i;
+                }
+            }
+
+            return -1;
+        }
         set
         {
             if (value >= 0 && value < Themes.Count)
@@ -74,12 +94,6 @@ public sealed partial class SettingsViewModel : ObservableObject
         get => _island.ThemeItems().Any(item => item.Key == _island.Palette.Key)
             ? _island.Palette.Key
             : "dark";
-    }
-
-    public int RefreshSeconds
-    {
-        get => _island.RefreshSeconds;
-        set => SetRefreshRateCommand.Execute(value);
     }
 
     /// <summary>下拉框用索引绑定，避免 int 项与 SelectedValue 的类型不匹配。</summary>
