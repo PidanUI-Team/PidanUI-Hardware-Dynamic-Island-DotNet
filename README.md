@@ -6,9 +6,9 @@
 
 - `MonitorModule`：纯采样类库（PDH / Win32），零 NuGet 依赖、零界面依赖；GPU 监控只读取 PDH `GPU Engine` 利用率，不依赖 NVIDIA 驱动，也不读取温度。调用方式详见 [MonitorModule/README.md](https://github.com/PidanUI-Team/Hardware-Monitor-Module/blob/master/README.md)。
   - `ISamplingService` 同时提供 `SampleUpdated` 事件、`GetSnapshot()` 与 `CollectOnce()`，三者复用唯一 `CollectCore()`。
-  - 系统 API 默认使用 `[LibraryImport]`；仅 `PdhGetFormattedCounterArrayW`（变长缓冲）保留 `[DllImport]`。
+  - 系统 API 导入均使用 `[LibraryImport]`。
 - `DynamicIsland`：WPF 应用，包含配置、全屏检测、自启、主题、轮换、托盘、错误报告服务与全部界面。
-  - `Native/WindowApi.cs` 负责 DPI/全屏 API；`GetClassNameW` 因 `StringBuilder` 限制保留 `[DllImport]`。
+  - `Native/WindowApi.cs` 负责与窗口操作相关的系统 API 导入；系统 API 导入默认使用 `[LibraryImport]`，`GetClassNameW` 因 `StringBuilder` 限制保留 `[DllImport]`。
   - 主胶囊为无边框逐像素透明置顶窗；设置面板为模态标准 Dialog；报告窗为非模态可缩放 Dialog。
 
 ## 构建与运行
@@ -50,7 +50,7 @@ dotnet publish DynamicIsland/DynamicIsland.csproj -c Release -r win-x64 --self-c
 | `DynamicIsland`（界面模块） | **GPL v3** | 许可证全文见仓库根目录的 `LICENSE-DynamicIsland` |
 | `MonitorModule`（监控模块） | **MIT** | 许可证全文见 `MonitorModule/LICENSE` |
 
-- 仅 `DynamicIsland` 界面模块部分是《蛋仔派对》的二次创作，受 GPL v3 约束；`MonitorModule` 监控模块为独立的通用硬件采样类库，与《蛋仔派对》无关，按 MIT 单独授权。
+- 仅 `DynamicIsland` 界面模块部分是《蛋仔派对》的二次创作，受 GPL v3 约束，禁止商业用途；`MonitorModule` 监控模块为独立的通用硬件采样类库，与《蛋仔派对》无关，按 MIT 单独授权。
 - 两个模块通过 `ProjectReference` 独立编译链接，不构成整体衍生，各自保留原有授权。在 `MonitorModule` 之外复用其代码时，遵循 MIT 即可；复用或修改 `DynamicIsland` 的代码，则需整体遵循 GPL v3。
 
 ## 子模块注意事项
