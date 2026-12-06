@@ -14,6 +14,23 @@ public sealed partial class ReportViewModel : ObservableObject
 
     public event Action? CloseRequested;
 
+    /// <summary>
+    /// 辅助方法：打开链接
+    /// </summary>
+    /// <param name="link">URL 链接</param>
+    /// <param name="fallbackText">链接打开失败时提示</param>
+    private void OpenLink(string link, string fallbackText = "无法打开链接")
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(link) { UseShellExecute = true });
+        }
+        catch
+        {
+            StatusText = fallbackText;
+        }
+    }
+
     [RelayCommand]
     private void Copy()
     {
@@ -29,17 +46,13 @@ public sealed partial class ReportViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void OpenSite()
-    {
-        try
-        {
-            Process.Start(new ProcessStartInfo(AppConstants.FeedbackUrl) { UseShellExecute = true });
-        }
-        catch
-        {
-            StatusText = "无法打开反馈网站";
-        }
-    }
+    private void OpenSite() => OpenLink(AppConstants.FeedbackUrl, "无法打开反馈网站");
+
+    [RelayCommand]
+    private void OpenIssue() => OpenLink(AppConstants.FeedbackIssueUrl, "无法打开 GitHub Issue 页面");
+
+    [RelayCommand]
+    private void OpenEmail() => OpenLink(AppConstants.BuildFeedbackMailto(ReportText), "无法打开邮件客户端");
 
     [RelayCommand]
     private void Close() => CloseRequested?.Invoke();

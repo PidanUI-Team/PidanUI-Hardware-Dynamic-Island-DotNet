@@ -283,6 +283,9 @@ public partial class IslandWindow : Window
             new System.Windows.Data.Binding(nameof(IslandViewModel.PhotoOn)));
         menu.Items.Add(nextPhoto);
         menu.Items.Add(Menu("问题反馈 / 生成报告", _viewModel.OpenReportCommand));
+#if DEBUG
+        menu.Items.Add(Menu("手动抛出测试异常（调试）", _viewModel.ThrowNewExceptionCommand));
+#endif
         menu.Items.Add(new Separator());
         menu.Items.Add(Menu("收起为托盘图标", _viewModel.CollapseToTrayCommand));
         menu.Items.Add(Menu("退出", _viewModel.ExitCommand));

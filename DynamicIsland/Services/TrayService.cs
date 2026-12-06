@@ -30,7 +30,7 @@ public sealed class TrayService : ITrayService
         _canNextPhoto = canNextPhoto;
         _icon = new TaskbarIcon
         {
-            ToolTipText = "灵动岛 · 硬件状态",
+            ToolTipText = "PidanUI 硬件监控灵动岛",
             Visibility = Visibility.Collapsed,
         };
 

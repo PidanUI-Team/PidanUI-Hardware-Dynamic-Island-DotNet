@@ -36,7 +36,7 @@ public sealed class ErrorReportService(IDeviceInfoService deviceInfo) : IErrorRe
         }
 
         StringBuilder sb = new();
-        sb.AppendLine("灵动岛 · 硬件状态 错误报告");
+        sb.AppendLine("PidanUI 硬件监控灵动岛错误报告");
         sb.AppendLine($"版本：{AppConstants.ProgramVersion}");
         sb.AppendLine($"时间：{DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)}");
         sb.AppendLine($"系统：{Environment.OSVersion} / {(Environment.Is64BitOperatingSystem ? "x64" : "x86")}");

@@ -1,14 +1,14 @@
-# 灵动岛 · 硬件状态（WPF 版）
+# PidanUI 硬件监控灵动岛（WPF 版）
 
-由 Python/tkinter 版 `PIDAN-UI-LINDONG-EGGY` 重写而来：.NET 10 + C# 14，双项目解决方案。
+由 Python/tkinter 版 `PIDAN-UI-LINDONG-EGGY` 重写而来：.NET 10 + C# 14，双项目解决方案。当前正式版为 v1.0（程序集版本 `1.0.0.3`，面向用户展示版本见 `AppConstants.cs`）。
 
 ## 项目结构
 
-- `MonitorModule`：纯采样类库（PDH / Win32），零 NuGet 依赖、零界面依赖；GPU 监控只读取 PDH `GPU Engine` 利用率，不依赖 NVIDIA 驱动，也不读取温度。调用方式详见 [MonitorModule/README.md](MonitorModule/README.md)。
+- `MonitorModule`：纯采样类库（PDH / Win32），零 NuGet 依赖、零界面依赖；GPU 监控只读取 PDH `GPU Engine` 利用率，不依赖 NVIDIA 驱动，也不读取温度。调用方式详见 [MonitorModule/README.md](https://github.com/PidanUI-Team/Hardware-Monitor-Module/blob/master/README.md)。
   - `ISamplingService` 同时提供 `SampleUpdated` 事件、`GetSnapshot()` 与 `CollectOnce()`，三者复用唯一 `CollectCore()`。
-  - 系统 API 默认使用 `[LibraryImport]`；仅 `PdhGetFormattedCounterArrayW`（变长缓冲）保留 `[DllImport]`。
+  - 系统 API 导入均使用 `[LibraryImport]`。
 - `DynamicIsland`：WPF 应用，包含配置、全屏检测、自启、主题、轮换、托盘、错误报告服务与全部界面。
-  - `Native/WindowApi.cs` 负责 DPI/全屏 API；`GetClassNameW` 因 `StringBuilder` 限制保留 `[DllImport]`。
+  - `Native/WindowApi.cs` 负责与窗口操作相关的系统 API 导入；系统 API 导入默认使用 `[LibraryImport]`，`GetClassNameW` 因 `StringBuilder` 限制保留 `[DllImport]`。
   - 主胶囊为无边框逐像素透明置顶窗；设置面板为模态标准 Dialog；报告窗为非模态可缩放 Dialog。
 
 ## 构建与运行
@@ -31,28 +31,16 @@ dotnet publish DynamicIsland/DynamicIsland.csproj -c Release -r win-x64 --self-c
 - 四套主题（深色 / 粉白 / 冷白 / 薄荷），轮播图模式下临时锁定经典黑并禁用主题切换，退出后还原用户主题；轮换图上方叠加暗色蒙层，保证监控读数在亮色图片上仍清晰；轮换间隔可在设置里手动输入 5~3600 秒。
 - 单实例运行：用命名 Mutex 抢占；重复启动时第二个进程直接找到已存在进程的主窗口并调用 `SetForegroundWindow` 后退出。窗口置顶时不抢焦点；收进托盘时本窗仍保留原生句柄，第二实例激活它会触发主实例恢复显示。
 - 主胶囊可用鼠标左键拖动到任意位置。齿轮打开设置；右键菜单覆盖主题、刷新频率、轮换、反馈与退出。
-- 「收起为托盘图标」使用系统托盘，不再有原版可拖拽的 mini 悬浮窗；托盘信息固定显示“灵动岛 · 硬件状态”；轮换图关闭时托盘与胶囊菜单里的“下一张图片”会置灰。
+- 「收起为托盘图标」使用系统托盘，不再有原版可拖拽的 mini 悬浮窗；托盘信息（ToolTip）固定显示“PidanUI 硬件监控灵动岛”；轮换图关闭时托盘与胶囊菜单里的“下一张图片”会置灰。
 - 旧 VBS 开机自启会迁移为启动文件夹 `.lnk`，避免双启。
+- 右键菜单「问题反馈 / 生成报告」打开非模态错误报告窗口：汇总版本、系统、CPU/GPU、.NET、程序目录与最近异常，可一键复制。反馈方式三者并存——反馈网站、创建 GitHub Issue、反馈邮箱；邮件通过 `mailto` 自动带上报告正文，收件人与抄送为邮箱列表（集中在 `AppConstants` 维护）。DEBUG 构建额外提供「手动抛出测试异常」菜单项用于验证报告生成。
 
 ## 数据与目录
 
 - 配置：程序目录下的 `config.json`（与可执行文件同目录），持久化 `theme` / `photos` / `photo_interval` / `refresh_interval` / `fullscreen_hide` / `topmost`，其他键原样保留；不写注册表。开机自启状态由启动文件夹 `.lnk` 持久化（同样是文件）。
 - 启动时会探测程序目录写权限；不可写且当前不是管理员时，会自动以管理员身份重启一次（用户取消 UAC 则继续以原权限运行）。
 - 轮播图：程序目录旁外部 `carousel/*.png`，按 556:44 居中裁剪并输出 1200px 宽 PNG，不随程序打包。
-- 反馈地址：https://eggyui.mysxl.cn
-
-## 版本与升级
-
-版本号在两个项目的 `AssemblyInfo.cs` 中集中维护，采用固定版本：
-
-```csharp
-[assembly: AssemblyVersion("1.0.0.1")]
-[assembly: AssemblyFileVersion("1.0.0.1")]
-```
-
-发布新版本时直接修改这两处，并保持两个项目一致。两个 csproj 已关闭 SDK 对应的版本属性自动生成，避免与手写声明冲突。
-
-面向用户展示的版本号单独放在 `AppConstants.ProgramVersion`（当前 `1.0-rc3`），错误报告与设置面板都读取该值。
+- 反馈渠道：反馈网站 https://eggyui.mysxl.cn ；创建 GitHub Issue https://github.com/PidanUI-Team/PidanUI-Hardware-Dynamic-Island-DotNet/issues/new ；反馈邮件（收件人和抄送邮箱列表见 `AppConstants.cs`）。
 
 ## 许可证结构
 
@@ -63,7 +51,7 @@ dotnet publish DynamicIsland/DynamicIsland.csproj -c Release -r win-x64 --self-c
 | `DynamicIsland`（界面模块） | **GPL v3** | 许可证全文见仓库根目录的 `LICENSE-DynamicIsland` |
 | `MonitorModule`（监控模块） | **MIT** | 许可证全文见 `MonitorModule/LICENSE` |
 
-- 仅 `DynamicIsland` 界面模块部分是《蛋仔派对》的二次创作，受 GPL v3 约束；`MonitorModule` 监控模块为独立的通用硬件采样类库，与《蛋仔派对》无关，按 MIT 单独授权。
+- 仅 `DynamicIsland` 界面模块部分是《蛋仔派对》的二次创作，受 GPL v3 约束，禁止商业用途；`MonitorModule` 监控模块为独立的通用硬件采样类库，与《蛋仔派对》无关，按 MIT 单独授权。
 - 两个模块通过 `ProjectReference` 独立编译链接，不构成整体衍生，各自保留原有授权。在 `MonitorModule` 之外复用其代码时，遵循 MIT 即可；复用或修改 `DynamicIsland` 的代码，则需整体遵循 GPL v3。
 
 ## 子模块注意事项

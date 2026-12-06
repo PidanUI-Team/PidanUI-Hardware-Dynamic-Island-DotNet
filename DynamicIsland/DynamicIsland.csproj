@@ -11,10 +11,20 @@
     <RootNamespace>DynamicIsland</RootNamespace>
     <AssemblyName>PidanUI_DynamicIsland</AssemblyName>
     <ApplicationIcon>Resources\island.ico</ApplicationIcon>
+	<AssemblyTitle>PidanUI 硬件监控灵动岛</AssemblyTitle>
+	<AssemblyVersion>1.0.0.3</AssemblyVersion>
+	<Company>PidanUI Team</Company>
+	<Copyright>2026 PidanUI Team</Copyright>
+  </PropertyGroup>
 
-    <!-- 版本由 AssemblyInfo.cs 手写维护。 -->
-    <GenerateAssemblyVersionAttribute>false</GenerateAssemblyVersionAttribute>
-    <GenerateAssemblyFileVersionAttribute>false</GenerateAssemblyFileVersionAttribute>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|AnyCPU'">
+    <IsTrimmable>False</IsTrimmable>
+    <IsAotCompatible>False</IsAotCompatible>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|AnyCPU'">
+    <IsTrimmable>False</IsTrimmable>
+    <IsAotCompatible>False</IsAotCompatible>
   </PropertyGroup>
 
   <ItemGroup>
