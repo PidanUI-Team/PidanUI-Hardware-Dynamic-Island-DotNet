@@ -6,7 +6,7 @@
         MinWidth="560" MinHeight="400"
         WindowStartupLocation="CenterScreen"
         ResizeMode="CanResize"
-        ShowInTaskbar="False">
+        ShowInTaskbar="True">
     <Window.InputBindings>
         <KeyBinding Key="Escape" Command="{Binding CloseCommand}" />
     </Window.InputBindings>
