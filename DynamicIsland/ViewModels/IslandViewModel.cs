@@ -247,8 +247,15 @@ public sealed partial class IslandViewModel : ObservableObject
     [RelayCommand]
     private void UploadPhotos() => UploadRequested?.Invoke();
 
+#if RELEASE // 当程序为 RELEASE 发布时按正常逻辑打开报告窗口
     [RelayCommand]
     private void OpenReport() => _error.Show();
+#endif
+
+#if DEBUG // DEBUG 发布专用：手动抛出异常
+    [RelayCommand]
+    private void OpenReport() => throw new Exception("这是一个测试异常，用来测试异常堆栈信息是否能正常生成。");
+#endif
 
     [RelayCommand]
     private void CollapseToTray()
