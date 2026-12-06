@@ -27,7 +27,27 @@ public static class AppConstants
     public const string ProgramVersion = "1.0";
 
     public const string FeedbackUrl = "https://eggyui.mysxl.cn";
+    public const string FeedbackIssueUrl = "https://github.com/PidanUI-Team/PidanUI-Hardware-Dynamic-Island-DotNet/issues/new";
     public const string RepositoryUrl = "https://github.com/PidanUI-Team/PidanUI-Hardware-Dynamic-Island-DotNet";
+
+    /// <summary>反馈邮箱列表（收件人）。</summary>
+    public static readonly string[] FeedbackToEmails = ["cfobserver@hotmail.com"];
+
+    /// <summary>反馈邮箱列表（抄送）。</summary>
+    public static readonly string[] FeedbackCcEmails =
+    [
+        "639029983@qq.com",
+        "red.blue.light@qq.com",
+        "eggycore@outlook.com"
+    ];
+
+    /// <summary>生成携带错误报告正文的反馈邮件 mailto 链接。</summary>
+    public static string BuildFeedbackMailto(string body)
+        => $"mailto:{string.Join(",", FeedbackToEmails)}"
+           + $"?cc={string.Join(",", FeedbackCcEmails)}"
+           + $"&subject={Uri.EscapeDataString("PidanUI 硬件监控灵动岛错误报告")}"
+           + $"&body={Uri.EscapeDataString(body)}";
+
     public const string ConfigFile = "config.json";
     public const string PhotoFolder = "carousel";
 

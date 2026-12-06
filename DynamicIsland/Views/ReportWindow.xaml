@@ -18,7 +18,7 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <TextBlock Grid.Row="0" Text="报告已生成，可复制到反馈网站提交："
+        <TextBlock Grid.Row="0" Text="报告已生成，请选择反馈方式："
                    Margin="0,0,0,8" FontSize="12" />
 
         <TextBox Grid.Row="1"
@@ -33,16 +33,22 @@
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <Button Grid.Column="0" Content="一键复制" Width="90" Margin="0,0,8,0"
+            <Button Grid.Column="0" Content="一键复制" Width="84" Margin="0,0,8,0"
                     Command="{Binding CopyCommand}" />
-            <Button Grid.Column="1" Content="打开反馈网站" Width="110"
+            <Button Grid.Column="1" Content="反馈网站" Width="92" Margin="0,0,8,0"
                     Command="{Binding OpenSiteCommand}" />
-            <TextBlock Grid.Column="2" Margin="12,0,0,0" VerticalAlignment="Center"
-                       Text="{Binding StatusText}" Foreground="#888" />
-            <Button Grid.Column="3" Content="关闭" Width="80"
+            <Button Grid.Column="2" Content="创建 GitHub Issue" Width="132" Margin="0,0,8,0"
+                    Command="{Binding OpenIssueCommand}" />
+            <Button Grid.Column="3" Content="反馈邮箱" Width="92" Margin="0,0,8,0"
+                    Command="{Binding OpenEmailCommand}" />
+            <TextBlock Grid.Column="4" Margin="4,0,0,0" VerticalAlignment="Center"
+                       Text="{Binding StatusText}" Foreground="#888" TextTrimming="CharacterEllipsis" />
+            <Button Grid.Column="5" Content="关闭" Width="80"
                     Command="{Binding CloseCommand}" />
         </Grid>
     </Grid>
