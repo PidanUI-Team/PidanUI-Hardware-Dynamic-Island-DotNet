@@ -158,6 +158,7 @@ public sealed partial class IslandViewModel : ObservableObject
             _config.SetTopmost(value);
             _log.Info($"置顶灵动岛已{(value ? "开启" : "关闭")}");
             OnPropertyChanged(nameof(CanFullscreenHide));
+            OnPropertyChanged(nameof(EffectiveTopmost));
             if (value)
             {
                 return;
@@ -182,6 +183,15 @@ public sealed partial class IslandViewModel : ObservableObject
 
     /// <summary>只有置顶状态下才允许按全屏自动隐藏。</summary>
     public bool CanFullscreenHide => IsTopmost;
+
+    /// <summary>实际生效的置顶状态：全屏隐藏期间临时取消，用户配置保持不变。</summary>
+    public bool EffectiveTopmost => IsTopmost && !HiddenForFullscreen;
+
+    partial void OnHiddenForFullscreenChanged(bool value)
+    {
+        OnPropertyChanged(nameof(EffectiveTopmost));
+        _log.Info($"全屏状态变化：{(value ? "临时取消置顶并置底" : "恢复原置顶状态")}");
+    }
 
     /// <summary>监控项是否参与采集与显示。</summary>
     public bool IsMetricEnabled(MetricKind kind) => _enabledMetrics.Contains(kind);

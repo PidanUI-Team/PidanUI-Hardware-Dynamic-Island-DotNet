@@ -43,6 +43,11 @@ internal static partial class WindowApi
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static partial bool IsZoomed(nint window);
 
+    [LibraryImport("user32.dll", EntryPoint = "SetWindowPos", SetLastError = true)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvStdcall)])]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool SetWindowPos(nint window, nint insertAfter, int x, int y, int cx, int cy, uint flags);
+
     [LibraryImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvStdcall)])]
     internal static partial nint GetWindowLongPtr(nint window, int index);
@@ -144,6 +149,15 @@ internal static partial class WindowApi
 
     private static readonly string[] DesktopClasses =
         ["Progman", "WorkerW", "Shell_TrayWnd", "MultitaskingViewFrame"];
+
+    // SetWindowPos 的 Z 序锚点：顶层 / 非顶层 / Z 序底部。
+    private static readonly nint HwndTopmost = (nint)(-1);
+    private static readonly nint HwndNoTopmost = (nint)(-2);
+    private static readonly nint HwndBottom = (nint)1;
+    private const uint SwpNoSize = 0x0001;
+    private const uint SwpNoMove = 0x0002;
+    private const uint SwpNoActivate = 0x0010;
+    private const uint SwpNoOwnerZOrder = 0x0200;
 
     // GA_ROOT：把子窗口拉到顶层窗口；MONITOR_DEFAULTTONEAREST：按窗口找所在显示器。
     private const uint GaRoot = 2;
@@ -308,6 +322,22 @@ internal static partial class WindowApi
         string className = "",
         Rect rect = default)
         => new(false, reason, className, rect, default, 0, notificationState);
+
+    /// <summary>
+    /// 全屏期间临时取消置顶并压到 Z 序底部；恢复时按用户配置重建置顶。
+    /// 只改运行时窗口状态，不触碰持久化的 topmost 配置。
+    /// </summary>
+    internal static void ApplyFullscreenZOrder(nint window, bool hidden, bool topmost)
+    {
+        if (window == nint.Zero)
+        {
+            return;
+        }
+
+        nint insertAfter = hidden ? HwndBottom : topmost ? HwndTopmost : HwndNoTopmost;
+        _ = SetWindowPos(window, insertAfter, 0, 0, 0, 0,
+            SwpNoMove | SwpNoSize | SwpNoActivate | SwpNoOwnerZOrder);
+    }
 
     /// <summary>把窗口切到前台；最小化时先还原。与 UseHelp 的单实例激活口径一致。</summary>
     internal static void BringToFront(nint window)

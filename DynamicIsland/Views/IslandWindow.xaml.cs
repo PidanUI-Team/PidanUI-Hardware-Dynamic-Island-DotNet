@@ -38,9 +38,16 @@ public partial class IslandWindow : Window
         _viewModel.ResetPositionRequested += ResetPosition;
 
         // 第二实例激活透明窗口时会触发 Activated，此时才真正恢复托盘折叠状态。
-        // 全屏隐藏状态不走这里，保持隐藏，等检测器在退出全屏后恢复。
+        // 全屏隐藏期间即使被激活也要立刻退回隐藏外观，避免盖在全屏窗口上。
         Activated += (_, _) =>
         {
+            if (_viewModel.HiddenForFullscreen)
+            {
+                SetCollapsedAppearance(true);
+                Dispatcher.InvokeAsync(() => WindowApi.ApplyFullscreenZOrder(_handle, true, false));
+                return;
+            }
+
             if (_viewModel.Collapsed)
             {
                 _viewModel.RestoreFromTrayCommand.Execute(null);
@@ -107,6 +114,9 @@ public partial class IslandWindow : Window
         {
             // 全屏隐藏复用托盘折叠的外观（全透明 + 忽略命中），保留 HWND 供第二实例激活。
             SetCollapsedAppearance(_viewModel.HiddenForFullscreen || _viewModel.Collapsed);
+            // Topmost 绑定和 Z 序都源自这次属性变更，延后一拍确保置底不被绑定覆盖。
+            Dispatcher.InvokeAsync(() =>
+                WindowApi.ApplyFullscreenZOrder(_handle, _viewModel.HiddenForFullscreen, _viewModel.IsTopmost));
         }
     }
 
