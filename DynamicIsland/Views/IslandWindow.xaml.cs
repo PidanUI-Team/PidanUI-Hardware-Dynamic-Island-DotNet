@@ -275,6 +275,8 @@ public partial class IslandWindow : Window
         fullscreenHide.SetBinding(MenuItem.IsCheckedProperty,
             new System.Windows.Data.Binding(nameof(IslandViewModel.FullscreenHide))
             { Mode = System.Windows.Data.BindingMode.TwoWay });
+        fullscreenHide.SetBinding(MenuItem.IsEnabledProperty,
+            new System.Windows.Data.Binding(nameof(IslandViewModel.CanFullscreenHide)));
         fullscreenHide.Command = _viewModel.ToggleFullscreenHideCommand;
         menu.Items.Add(fullscreenHide);
 

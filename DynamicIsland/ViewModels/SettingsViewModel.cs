@@ -73,6 +73,7 @@ public sealed partial class SettingsViewModel : ObservableObject
                 break;
             case nameof(IslandViewModel.IsTopmost):
                 OnPropertyChanged(nameof(IsTopmost));
+                OnPropertyChanged(nameof(CanFullscreenHide));
                 break;
             case nameof(IslandViewModel.MetricFlagsRevision):
                 foreach (MetricToggleViewModel option in MetricOptions)
@@ -181,12 +182,14 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
     }
 
+    public bool CanFullscreenHide => _island.CanFullscreenHide;
+
     public bool FullscreenHide
     {
         get => _island.FullscreenHide;
         set
         {
-            if (value != _island.FullscreenHide)
+            if (CanFullscreenHide && value != _island.FullscreenHide)
             {
                 ToggleFullscreenHideCommand.Execute(null);
             }

@@ -86,7 +86,13 @@ public sealed partial class IslandViewModel : ObservableObject
         RefreshSeconds = _config.RefreshInterval;
         _sampling.Interval = TimeSpan.FromSeconds(RefreshSeconds);
         PhotoIntervalSeconds = _config.PhotoInterval;
-        FullscreenHide = _config.FullscreenHide;
+        // 旧配置可能存在非置顶却开启全屏隐藏，启动时自动纠正。
+        FullscreenHide = _config.FullscreenHide && IsTopmost;
+        if (_config.FullscreenHide && !IsTopmost)
+        {
+            _config.SetFullscreenHide(false);
+        }
+
         _fullscreen.IsEnabled = FullscreenHide;
         AutoStart = _autoStart.IsEnabled;
 
@@ -136,12 +142,37 @@ public sealed partial class IslandViewModel : ObservableObject
         get => _isTopmost;
         set
         {
-            if (SetProperty(ref _isTopmost, value))
+            if (!SetProperty(ref _isTopmost, value))
             {
-                _config.SetTopmost(value);
+                return;
             }
+
+            _config.SetTopmost(value);
+            OnPropertyChanged(nameof(CanFullscreenHide));
+            if (value)
+            {
+                return;
+            }
+
+            // 非置顶时灵动岛本就会被其他窗口遮挡，全屏自动隐藏失去意义。
+            if (FullscreenHide)
+            {
+                FullscreenHide = false;
+            }
+
+            if (_config.FullscreenHide)
+            {
+                _config.SetFullscreenHide(false);
+            }
+
+            _fullscreen.IsEnabled = false;
+            HiddenForFullscreen = false;
+            ShowRequested?.Invoke();
         }
     }
+
+    /// <summary>只有置顶状态下才允许按全屏自动隐藏。</summary>
+    public bool CanFullscreenHide => IsTopmost;
 
     /// <summary>监控项是否参与采集与显示。</summary>
     public bool IsMetricEnabled(MetricKind kind) => _enabledMetrics.Contains(kind);
@@ -215,6 +246,11 @@ public sealed partial class IslandViewModel : ObservableObject
     [RelayCommand]
     private void ToggleFullscreenHide()
     {
+        if (!CanFullscreenHide)
+        {
+            return;
+        }
+
         FullscreenHide = !FullscreenHide;
         _fullscreen.IsEnabled = FullscreenHide;
         _config.SetFullscreenHide(FullscreenHide);
@@ -425,10 +461,21 @@ public sealed partial class IslandViewModel : ObservableObject
             _sampling.Interval = TimeSpan.FromSeconds(RefreshSeconds);
         }
 
-        if (FullscreenHide != _config.FullscreenHide)
+        bool configFullscreenHide = _config.FullscreenHide && IsTopmost;
+        if (configFullscreenHide != FullscreenHide)
         {
-            FullscreenHide = _config.FullscreenHide;
+            FullscreenHide = configFullscreenHide;
             _fullscreen.IsEnabled = FullscreenHide;
+            if (!FullscreenHide)
+            {
+                HiddenForFullscreen = false;
+                ShowRequested?.Invoke();
+            }
+        }
+
+        if (!IsTopmost && _config.FullscreenHide)
+        {
+            _config.SetFullscreenHide(false);
         }
 
         if (_isTopmost != _config.Topmost)
