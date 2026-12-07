@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using DynamicIsland.Models;
 using DynamicIsland.Services.Interfaces;
 using DynamicIsland.Themes;
+using MonitorModule.Models;
 
 namespace DynamicIsland.Services;
 
@@ -15,6 +16,18 @@ namespace DynamicIsland.Services;
 public sealed class ConfigService : IConfigService
 {
     private readonly JsonObject _root;
+    // 配置键与监控项的映射；未写入配置的项默认启用。
+    private static readonly IReadOnlyDictionary<MetricKind, string> MetricKeys =
+        new Dictionary<MetricKind, string>
+        {
+            [MetricKind.Cpu] = "cpu",
+            [MetricKind.Memory] = "mem",
+            [MetricKind.Gpu] = "gpu",
+            [MetricKind.Disk] = "disk",
+            [MetricKind.Battery] = "bat",
+            [MetricKind.Network] = "net",
+        };
+
     // 原始文件存在但无法解析时置位，首次写盘前先备份原文件，避免手工维护的未知内容丢失。
     private bool _backupOriginalBeforeSave;
     private readonly JsonSerializerOptions _options = new()
@@ -66,6 +79,33 @@ public sealed class ConfigService : IConfigService
     public bool FullscreenHide => ReadBool("fullscreen_hide") ?? false;
 
     public bool Topmost => ReadBool("topmost") ?? true;
+
+    public IReadOnlySet<MetricKind> EnabledMetrics
+    {
+        get
+        {
+            HashSet<MetricKind> enabled = [];
+            foreach (MetricKind kind in MetricKeys.Keys)
+            {
+                if (IsMetricEnabled(kind))
+                {
+                    enabled.Add(kind);
+                }
+            }
+
+            return enabled;
+        }
+    }
+
+    public bool IsMetricEnabled(MetricKind kind)
+    {
+        if (!MetricKeys.TryGetValue(kind, out string? key))
+        {
+            return true;
+        }
+
+        return ReadMetricBool(key) ?? true;
+    }
 
     public void SetTheme(string theme)
     {
@@ -140,6 +180,23 @@ public sealed class ConfigService : IConfigService
         SaveAndNotify();
     }
 
+    public void SetMetricEnabled(MetricKind kind, bool enabled)
+    {
+        if (!MetricKeys.TryGetValue(kind, out string? key) || IsMetricEnabled(kind) == enabled)
+        {
+            return;
+        }
+
+        if (_root["metrics"] is not JsonObject metrics)
+        {
+            metrics = new JsonObject();
+            _root["metrics"] = metrics;
+        }
+
+        metrics[key] = enabled;
+        SaveAndNotify();
+    }
+
     // ==== 读写实现 ====
     private JsonObject Load()
     {
@@ -182,6 +239,14 @@ public sealed class ConfigService : IConfigService
     private int? ReadInt(string key)
         => _root.TryGetPropertyValue(key, out JsonNode? node) && node is JsonValue value
            && value.TryGetValue<int>(out int result)
+            ? result
+            : null;
+
+    private bool? ReadMetricBool(string key)
+        => _root["metrics"] is JsonObject metrics
+           && metrics.TryGetPropertyValue(key, out JsonNode? node)
+           && node is JsonValue value
+           && value.TryGetValue<bool>(out bool result)
             ? result
             : null;
 
