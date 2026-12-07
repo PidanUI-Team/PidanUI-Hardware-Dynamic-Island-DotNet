@@ -5,12 +5,17 @@ using DynamicIsland.Services.Interfaces;
 
 namespace DynamicIsland.Services;
 
-/// <summary>1.5 秒轮询前台窗口，仅状态翻转时通知界面。</summary>
-public sealed class FullscreenDetector(Dispatcher dispatcher) : IFullscreenDetector
+/// <summary>
+/// 1.5 秒轮询全屏状态；进入全屏需连续两拍确认，退出后立即恢复。
+/// 判定与取证由 WindowApi.DetectFullscreen 提供，状态翻转写入运行日志。
+/// </summary>
+public sealed class FullscreenDetector(Dispatcher dispatcher, ILogService log) : IFullscreenDetector
 {
+    private const int FullscreenConfirmTicks = 2;
     private readonly DispatcherTimer _timer = new(TimeSpan.FromSeconds(1.5), DispatcherPriority.Background, OnTick, dispatcher);
     private bool _enabled;
     private bool _active;
+    private int _fullscreenHits;
 
     public IntPtr OwnerHandle { get; set; }
 
@@ -31,16 +36,16 @@ public sealed class FullscreenDetector(Dispatcher dispatcher) : IFullscreenDetec
             if (value)
             {
                 _timer.Start();
+                return;
             }
-            else
-            {
-                if (_active)
-                {
-                    SetActive(false);
-                }
 
-                _timer.Stop();
+            _fullscreenHits = 0;
+            if (_active)
+            {
+                SetActive(false, "全屏自动隐藏已关闭");
             }
+
+            _timer.Stop();
         }
     }
 
@@ -58,13 +63,28 @@ public sealed class FullscreenDetector(Dispatcher dispatcher) : IFullscreenDetec
 
     private static void OnTick(object? sender, EventArgs e)
     {
-        if (sender is FullscreenDetector detector && detector._enabled)
+        if (sender is not FullscreenDetector detector || !detector._enabled)
         {
-            detector.SetActive(WindowApi.IsFullscreenForeground(detector.OwnerHandle));
+            return;
+        }
+
+        WindowApi.FullscreenDetectionResult result = WindowApi.DetectFullscreen(detector.OwnerHandle);
+        if (result.IsFullscreen)
+        {
+            detector._fullscreenHits++;
+            if (detector._fullscreenHits >= FullscreenConfirmTicks)
+            {
+                detector.SetActive(true, result.Detail);
+            }
+        }
+        else
+        {
+            detector._fullscreenHits = 0;
+            detector.SetActive(false, result.Detail);
         }
     }
 
-    private void SetActive(bool active)
+    private void SetActive(bool active, string detail)
     {
         if (_active == active)
         {
@@ -72,6 +92,7 @@ public sealed class FullscreenDetector(Dispatcher dispatcher) : IFullscreenDetec
         }
 
         _active = active;
+        log.Info($"全屏检测：{(active ? "隐藏灵动岛" : "恢复灵动岛")} - {detail}");
         StateChanged?.Invoke(this, active);
     }
 }

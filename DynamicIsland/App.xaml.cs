@@ -4,6 +4,7 @@ using System.IO;
 using System.Security.Principal;
 using System.Threading;
 using System.Windows;
+using System.Windows.Threading;
 using System.Windows.Interop;
 using DynamicIsland.Models;
 using DynamicIsland.Native;
@@ -76,7 +77,8 @@ public partial class App : Application
         services.AddSingleton<IThemeService, ThemeService>();
         services.AddSingleton<ISamplingService, SamplingService>();
         services.AddSingleton<IDeviceInfoService, DeviceInfoService>();
-        services.AddSingleton<IFullscreenDetector>(_ => new FullscreenDetector(Dispatcher));
+        services.AddSingleton<IFullscreenDetector>(sp =>
+            new FullscreenDetector(sp.GetRequiredService<Dispatcher>(), sp.GetRequiredService<ILogService>()));
         services.AddSingleton<IAutoStartService, AutoStartService>();
         services.AddSingleton<IPhotoService, PhotoService>();
         services.AddSingleton<IErrorReportService, ErrorReportService>();
