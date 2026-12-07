@@ -5,7 +5,7 @@ using System.Text;
 namespace DynamicIsland.Native;
 
 // ==== 窗口 API ====
-// 常规调用用 LibraryImport；GetClassNameW 因 StringBuilder 不受源生成器支持而保留 DllImport。
+// 常规调用用 LibraryImport；回调型与 StringBuilder 型保留 DllImport。
 // 高 DPI 感知由 app.manifest 声明（PerMonitorV2），WPF 自行适配，不再手动调进程级 API。
 internal static partial class WindowApi
 {
@@ -77,6 +77,16 @@ internal static partial class WindowApi
     [UnmanagedCallConv(CallConvs = [typeof(CallConvStdcall)])]
     internal static partial int DwmGetWindowAttribute(nint window, int attribute, out int value, int size);
 
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate bool EnumWindowsProc(nint window, nint lParam);
+
+    [DllImport("user32.dll", EntryPoint = "EnumWindows", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool EnumWindows(EnumWindowsProc callback, nint lParam);
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowThreadProcessId")]
+    private static extern uint GetWindowThreadProcessId(nint window, out uint processId);
+
     // ==== 为什么这里保留 DllImport ====
     // 源生成器不支持 StringBuilder 输出参数；
     // GetClassNameW 需要用 StringBuilder 接收 UTF-16 类名，因此不能迁移。
@@ -135,89 +145,141 @@ internal static partial class WindowApi
     private static readonly string[] DesktopClasses =
         ["Progman", "WorkerW", "Shell_TrayWnd", "MultitaskingViewFrame"];
 
-    // GA_ROOT：把子窗口拉到顶层窗口；MONITOR_DEFAULTTONEAREST：按顶层窗口找所在显示器。
+    // GA_ROOT：把子窗口拉到顶层窗口；MONITOR_DEFAULTTONEAREST：按窗口找所在显示器。
     private const uint GaRoot = 2;
     private const uint MonitorDefaultToNearest = 2;
     private const int DwmwaCloaked = 14;
+    private const int GwlStyle = -16;
+    private const long WsCaption = 0x00C00000L;
     private const double CoverageThreshold = 0.95;
+    private const int EdgeTolerance = 12;
 
     /// <summary>
-    /// 三路判断：系统通知状态 / 顶层窗口覆盖率 / 排除项。
-    /// 任一命中即按全屏处理，判断明细随结果返回供日志使用。
+    /// QUNS 快路径 + 全部顶层窗口覆盖率路径。
+    /// 不再只看 GetForegroundWindow，浏览器全屏视频即使前台是子窗口也能命中。
     /// </summary>
     internal static FullscreenDetectionResult DetectFullscreen(nint ownHandle)
     {
         int notificationState = 0;
         int hr = SHQueryUserNotificationState(out notificationState);
         // QUNS_BUSY / RUNNING_D3D_FULL_SCREEN / PRESENTATION_MODE / APP（商店应用全屏）。
-        bool systemSignal = hr >= 0 && notificationState is 2 or 3 or 4 or 7;
-
-        nint foreground = GetForegroundWindow();
-        if (foreground == nint.Zero)
-        {
-            return new FullscreenDetectionResult(
-                systemSignal,
-                systemSignal ? "系统报告全屏且无前台窗口" : "无前台窗口",
-                string.Empty,
-                default,
-                default,
-                0,
-                notificationState);
-        }
-
-        nint root = GetAncestor(foreground, GaRoot);
-        if (root == nint.Zero)
-        {
-            root = foreground;
-        }
-
-        // 自己的窗口永远不算全屏，避免设置/报告窗口置前时误隐藏。
-        if (root == ownHandle)
-        {
-            return new FullscreenDetectionResult(false, "前台为自身窗口", string.Empty, default, default, 0, notificationState);
-        }
-
-        StringBuilder name = new(256);
-        int length = GetClassName(root, name, name.Capacity);
-        string className = length > 0 ? name.ToString() : string.Empty;
-
-        // 系统信号优先级最高：独占全屏/演示/商店应用可能没有可测量的普通窗口。
-        if (systemSignal)
+        if (hr >= 0 && notificationState is 2 or 3 or 4 or 7)
         {
             return new FullscreenDetectionResult(
                 true,
-                "系统通知状态报告全屏",
-                className,
+                "QUNS 系统信号报告全屏",
+                string.Empty,
                 default,
                 default,
                 1,
                 notificationState);
         }
 
-        // 覆盖率路径需要排除最大化、隐藏、最小化、cloaked UWP 与桌面类窗口。
-        if (DesktopClasses.Contains(className)
-            || !IsWindowVisible(root)
-            || IsIconic(root)
-            || IsZoomed(root))
+        FullscreenDetectionResult? hit = null;
+        double bestCoverage = 0;
+        string bestClass = string.Empty;
+        Rect bestRect = default;
+        Rect bestMonitor = default;
+
+        EnumWindowsProc callback = (window, _) =>
         {
-            return new FullscreenDetectionResult(false, "前台窗口被排除", className, default, default, 0, notificationState);
+            try
+            {
+                FullscreenDetectionResult candidate = ClassifyWindow(window, ownHandle, notificationState);
+                if (candidate.Coverage > bestCoverage)
+                {
+                    bestCoverage = candidate.Coverage;
+                    bestClass = candidate.ClassName;
+                    bestRect = candidate.WindowRect;
+                    bestMonitor = candidate.MonitorRect;
+                }
+
+                if (candidate.IsFullscreen)
+                {
+                    hit = candidate;
+                    return false;
+                }
+            }
+            catch
+            {
+                // 单个窗口检查失败不影响其余窗口。
+            }
+
+            return true;
+        };
+
+        _ = EnumWindows(callback, 0);
+        if (hit is FullscreenDetectionResult found)
+        {
+            return found;
+        }
+
+        return new FullscreenDetectionResult(
+            false,
+            $"未发现覆盖窗口，最接近：{bestClass}",
+            bestClass,
+            bestRect,
+            bestMonitor,
+            bestCoverage,
+            notificationState);
+    }
+
+    /// <summary>检查单个顶层窗口是否覆盖所在显示器。</summary>
+    private static FullscreenDetectionResult ClassifyWindow(nint window, nint ownHandle, int notificationState)
+    {
+        nint root = GetAncestor(window, GaRoot);
+        if (root == nint.Zero)
+        {
+            root = window;
+        }
+
+        if (root == ownHandle)
+        {
+            return Miss("自身窗口", notificationState);
+        }
+
+        _ = GetWindowThreadProcessId(root, out uint processId);
+        if (processId == Environment.ProcessId)
+        {
+            return Miss("自身进程窗口", notificationState);
+        }
+
+        StringBuilder name = new(256);
+        int length = GetClassName(root, name, name.Capacity);
+        string className = length > 0 ? name.ToString() : string.Empty;
+        if (DesktopClasses.Contains(className))
+        {
+            return Miss($"桌面类 {className}", notificationState, className);
+        }
+
+        if (!IsWindowVisible(root) || IsIconic(root))
+        {
+            return Miss($"隐藏窗口 {className}", notificationState, className);
         }
 
         if (DwmGetWindowAttribute(root, DwmwaCloaked, out int cloaked, sizeof(int)) == 0 && cloaked != 0)
         {
-            return new FullscreenDetectionResult(false, "cloaked UWP 窗口被排除", className, default, default, 0, notificationState);
+            return Miss($"cloaked {className}", notificationState, className);
         }
 
         if (!GetWindowRect(root, out Rect rect))
         {
-            return new FullscreenDetectionResult(false, "无法读取窗口矩形", className, default, default, 0, notificationState);
+            return Miss("无法读取窗口矩形", notificationState, className);
+        }
+
+        // 普通最大化窗口（带标题栏）不算全屏；无边框的“最大化式全屏视频”仍可命中。
+        long style = GetWindowLongPtr(root, GwlStyle).ToInt64();
+        bool hasCaption = (style & WsCaption) != 0;
+        if (IsZoomed(root) && hasCaption)
+        {
+            return Miss($"最大化窗口 {className}", notificationState, className, rect);
         }
 
         nint monitor = MonitorFromWindow(root, MonitorDefaultToNearest);
         MonitorInfo monitorInfo = new() { Size = (uint)Marshal.SizeOf<MonitorInfo>() };
         if (monitor == nint.Zero || !GetMonitorInfo(monitor, ref monitorInfo))
         {
-            return new FullscreenDetectionResult(false, "无法读取显示器信息", className, rect, default, 0, notificationState);
+            return Miss("无法读取显示器信息", notificationState, className, rect);
         }
 
         Rect screen = monitorInfo.Monitor;
@@ -226,17 +288,26 @@ internal static partial class WindowApi
         double screenArea = (double)screen.Width * screen.Height;
         double coverage = screenArea <= 0 ? 0 : overlapWidth * (double)overlapHeight / screenArea;
 
-        bool touchesTopLeft = rect.Left <= screen.Left + 2 && rect.Top <= screen.Top + 2;
-        bool coverageHit = coverage >= CoverageThreshold && touchesTopLeft;
+        bool touchesTopLeft = Math.Abs(rect.Left - screen.Left) <= EdgeTolerance
+            && Math.Abs(rect.Top - screen.Top) <= EdgeTolerance;
+        bool hit = coverage >= CoverageThreshold && touchesTopLeft;
+        string reason = hit ? "顶层窗口覆盖率命中" : "覆盖率未达到阈值";
         return new FullscreenDetectionResult(
-            coverageHit,
-            coverageHit ? "顶层窗口覆盖率命中" : "覆盖率未达到阈值",
+            hit,
+            reason,
             className,
             rect,
             screen,
             coverage,
             notificationState);
     }
+
+    private static FullscreenDetectionResult Miss(
+        string reason,
+        int notificationState,
+        string className = "",
+        Rect rect = default)
+        => new(false, reason, className, rect, default, 0, notificationState);
 
     /// <summary>把窗口切到前台；最小化时先还原。与 UseHelp 的单实例激活口径一致。</summary>
     internal static void BringToFront(nint window)

@@ -6,16 +6,19 @@ using DynamicIsland.Services.Interfaces;
 namespace DynamicIsland.Services;
 
 /// <summary>
-/// 1.5 秒轮询全屏状态；进入全屏需连续两拍确认，退出后立即恢复。
-/// 判定与取证由 WindowApi.DetectFullscreen 提供，状态翻转写入运行日志。
+/// 1.5 秒轮询全屏状态；用 -3~+3 的 streak 消抖，掩盖切换瞬间的抖动。
+/// 判定与取证由 WindowApi.DetectFullscreen 提供，状态翻转与 streak 变化写入运行日志。
 /// </summary>
 public sealed class FullscreenDetector(Dispatcher dispatcher, ILogService log) : IFullscreenDetector
 {
-    private const int FullscreenConfirmTicks = 2;
+    private const int StreakMax = 3;
+    private const int HideThreshold = 2;
+    private const int ShowThreshold = -1;
     private readonly DispatcherTimer _timer = new(TimeSpan.FromSeconds(1.5), DispatcherPriority.Background, OnTick, dispatcher);
+    private readonly ILogService _log = log;
     private bool _enabled;
     private bool _active;
-    private int _fullscreenHits;
+    private int _streak;
 
     public IntPtr OwnerHandle { get; set; }
 
@@ -39,7 +42,7 @@ public sealed class FullscreenDetector(Dispatcher dispatcher, ILogService log) :
                 return;
             }
 
-            _fullscreenHits = 0;
+            _streak = 0;
             if (_active)
             {
                 SetActive(false, "全屏自动隐藏已关闭");
@@ -69,17 +72,24 @@ public sealed class FullscreenDetector(Dispatcher dispatcher, ILogService log) :
         }
 
         WindowApi.FullscreenDetectionResult result = WindowApi.DetectFullscreen(detector.OwnerHandle);
-        if (result.IsFullscreen)
+        int previous = detector._streak;
+        detector._streak = result.IsFullscreen
+            ? Math.Min(StreakMax, detector._streak + 1)
+            : Math.Max(-StreakMax, detector._streak - 1);
+
+        if (detector._streak != previous)
         {
-            detector._fullscreenHits++;
-            if (detector._fullscreenHits >= FullscreenConfirmTicks)
-            {
-                detector.SetActive(true, result.Detail);
-            }
+            detector._log.Info($"全屏检测：streak={detector._streak:+0;-0;0} - {result.Detail}"
+                + (detector._enabled ? string.Empty : " [开关已关闭]"));
         }
-        else
+
+        // 隐藏要连续两拍确认，退出一拍即恢复，切换时不会闪。
+        if (detector._streak >= HideThreshold)
         {
-            detector._fullscreenHits = 0;
+            detector.SetActive(true, result.Detail);
+        }
+        else if (detector._streak <= ShowThreshold)
+        {
             detector.SetActive(false, result.Detail);
         }
     }
@@ -92,7 +102,7 @@ public sealed class FullscreenDetector(Dispatcher dispatcher, ILogService log) :
         }
 
         _active = active;
-        log.Info($"全屏检测：{(active ? "隐藏灵动岛" : "恢复灵动岛")} - {detail}");
+        _log.Info($"全屏检测：{(active ? "隐藏灵动岛" : "恢复灵动岛")} - {detail}");
         StateChanged?.Invoke(this, active);
     }
 }
