@@ -34,6 +34,7 @@ public partial class IslandWindow : Window
         };
         _viewModel.HideRequested += () => SetCollapsedAppearance(true);
         _viewModel.ShowRequested += () => SetCollapsedAppearance(false);
+        _viewModel.ResetPositionRequested += ResetPosition;
 
         // 第二实例激活透明窗口时会触发 Activated，此时才真正恢复托盘折叠状态。
         // 全屏隐藏状态不走这里，保持隐藏，等检测器在退出全屏后恢复。
@@ -106,6 +107,14 @@ public partial class IslandWindow : Window
             // 全屏隐藏复用托盘折叠的外观（全透明 + 忽略命中），保留 HWND 供第二实例激活。
             SetCollapsedAppearance(_viewModel.HiddenForFullscreen || _viewModel.Collapsed);
         }
+    }
+
+    /// <summary>重新回到屏幕顶端中央；之后仍可自由拖动。</summary>
+    private void ResetPosition()
+    {
+        _positioned = false;
+        ApplyGeometry();
+        UpdateRegion(AppConstants.StripHeight * _viewModel.Fit);
     }
 
     private void ApplyGeometry()
@@ -276,6 +285,9 @@ public partial class IslandWindow : Window
         photoRotate.Click += (_, _) => _viewModel.TogglePhotoModeCommand.Execute(photoRotate.IsChecked);
         menu.Items.Add(photoRotate);
 
+        menu.Items.Add(new Separator());
+        menu.Items.Add(Menu("重置灵动岛位置", _viewModel.ResetPositionCommand));
+        menu.Items.Add(Menu("更多设置…", _viewModel.OpenSettingsCommand));
         menu.Items.Add(new Separator());
         menu.Items.Add(Menu("上传轮换图…", _viewModel.UploadPhotosCommand));
         MenuItem nextPhoto = Menu("下一张图片", _viewModel.NextPhotoCommand);

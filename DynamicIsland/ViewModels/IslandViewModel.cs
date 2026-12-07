@@ -100,6 +100,7 @@ public sealed partial class IslandViewModel : ObservableObject
     public event Action? ExitRequested;
     public event Action? HideRequested;
     public event Action? ShowRequested;
+    public event Action? ResetPositionRequested;
 
     public ObservableCollection<MetricColumnViewModel> Columns { get; } = [];
 
@@ -174,6 +175,10 @@ public sealed partial class IslandViewModel : ObservableObject
     // ==== 命令 ====
     [RelayCommand]
     private void OpenSettings() => OpenSettingsRequested?.Invoke();
+
+    /// <summary>把灵动岛窗口恢复到屏幕顶端中央。</summary>
+    [RelayCommand]
+    private void ResetPosition() => ResetPositionRequested?.Invoke();
 
     [RelayCommand]
     private void SetTheme(string key)
