@@ -23,6 +23,7 @@ public sealed partial class IslandViewModel : ObservableObject
     private readonly IFullscreenDetector _fullscreen;
     private readonly IAutoStartService _autoStart;
     private readonly IErrorReportService _error;
+    private readonly ILogService _log;
     private readonly ITrayService _tray;
     private readonly IDeviceInfoService _deviceInfo;
     private bool _isTopmost;
@@ -40,6 +41,7 @@ public sealed partial class IslandViewModel : ObservableObject
         IFullscreenDetector fullscreen,
         IAutoStartService autoStart,
         IErrorReportService error,
+        ILogService log,
         ITrayService tray,
         IDeviceInfoService deviceInfo)
     {
@@ -52,6 +54,7 @@ public sealed partial class IslandViewModel : ObservableObject
         _fullscreen = fullscreen;
         _autoStart = autoStart;
         _error = error;
+        _log = log;
         _tray = tray;
         _deviceInfo = deviceInfo;
         _isTopmost = config.Topmost;
@@ -59,7 +62,11 @@ public sealed partial class IslandViewModel : ObservableObject
         _sampling.SetEnabledMetrics(_enabledMetrics);
 
         _sampling.SampleUpdated += OnSampleUpdated;
-        _sampling.MonitorFaulted += (_, args) => _error.Record(args.Source, args.Exception);
+        _sampling.MonitorFaulted += (_, args) =>
+        {
+            _error.Record(args.Source, args.Exception);
+            _log.Error($"监控采集异常（{args.Source}）", args.Exception);
+        };
         _theme.ThemeChanged += (_, _) => ApplyTheme();
         _photo.Changed += (_, _) => ApplyPhoto();
         _fullscreen.StateChanged += (_, active) =>
@@ -98,6 +105,7 @@ public sealed partial class IslandViewModel : ObservableObject
 
         UpdateScale();
         ApplyValues();
+        _log.Info($"监控初始化完成，启用项：{string.Join(",", _enabledMetrics)}");
     }
 
     // ==== 供视图订阅的动作 ====
@@ -148,6 +156,7 @@ public sealed partial class IslandViewModel : ObservableObject
             }
 
             _config.SetTopmost(value);
+            _log.Info($"置顶灵动岛已{(value ? "开启" : "关闭")}");
             OnPropertyChanged(nameof(CanFullscreenHide));
             if (value)
             {
@@ -178,7 +187,11 @@ public sealed partial class IslandViewModel : ObservableObject
     public bool IsMetricEnabled(MetricKind kind) => _enabledMetrics.Contains(kind);
 
     /// <summary>设置监控项开关；写入配置后由 OnConfigChanged 统一刷新采样与列。</summary>
-    public void SetMetricEnabled(MetricKind kind, bool enabled) => _config.SetMetricEnabled(kind, enabled);
+    public void SetMetricEnabled(MetricKind kind, bool enabled)
+    {
+        _config.SetMetricEnabled(kind, enabled);
+        _log.Info($"监控项 {kind} 已{(enabled ? "开启" : "关闭")}");
+    }
 
     /// <summary>当前显示占用率的 GPU 索引；-1 表示自动取全部卡中最大值（默认口径）。</summary>
     [ObservableProperty] private int selectedGpuIndex = -1;
@@ -193,6 +206,7 @@ public sealed partial class IslandViewModel : ObservableObject
     private void SelectGpu(int index)
     {
         SelectedGpuIndex = index;
+        _log.Info($"切换 GPU 显示：{(index < 0 ? "全部（取最大）" : $"GPU {index}")}");
         try
         {
             ApplyValues();
@@ -209,7 +223,11 @@ public sealed partial class IslandViewModel : ObservableObject
 
     /// <summary>把灵动岛窗口恢复到屏幕顶端中央。</summary>
     [RelayCommand]
-    private void ResetPosition() => ResetPositionRequested?.Invoke();
+    private void ResetPosition()
+    {
+        _log.Info("重置灵动岛位置");
+        ResetPositionRequested?.Invoke();
+    }
 
     [RelayCommand]
     private void SetTheme(string key)
@@ -220,6 +238,7 @@ public sealed partial class IslandViewModel : ObservableObject
         }
 
         _theme.SetTheme(key);
+        _log.Info($"切换主题：{key}");
     }
 
     [RelayCommand]
@@ -233,6 +252,7 @@ public sealed partial class IslandViewModel : ObservableObject
         RefreshSeconds = seconds;
         _sampling.Interval = TimeSpan.FromSeconds(seconds);
         _config.SetRefreshInterval(seconds);
+        _log.Info($"刷新频率调整为 {seconds} 秒");
     }
 
     [RelayCommand]
@@ -241,6 +261,7 @@ public sealed partial class IslandViewModel : ObservableObject
         bool enable = !AutoStart;
         _autoStart.SetEnabled(enable);
         AutoStart = _autoStart.IsEnabled;
+        _log.Info($"开机自启动已{(enable ? "开启" : "关闭")}");
     }
 
     [RelayCommand]
@@ -254,6 +275,7 @@ public sealed partial class IslandViewModel : ObservableObject
         FullscreenHide = !FullscreenHide;
         _fullscreen.IsEnabled = FullscreenHide;
         _config.SetFullscreenHide(FullscreenHide);
+        _log.Info($"全屏自动隐藏已{(FullscreenHide ? "开启" : "关闭")}");
         if (!FullscreenHide)
         {
             HiddenForFullscreen = false;
@@ -286,10 +308,15 @@ public sealed partial class IslandViewModel : ObservableObject
         }
 
         PhotoOn = _photo.Enabled;
+        _log.Info($"图片轮换已{(PhotoOn ? "开启" : "关闭")}");
     }
 
     [RelayCommand]
-    private void SetPhotoInterval(int seconds) => _photo.SetInterval(seconds);
+    private void SetPhotoInterval(int seconds)
+    {
+        _photo.SetInterval(seconds);
+        _log.Info($"轮换间隔调整为 {seconds} 秒");
+    }
 
     [RelayCommand]
     private void NextPhoto() => _photo.Next();
@@ -311,6 +338,7 @@ public sealed partial class IslandViewModel : ObservableObject
         Collapsed = true;
         HideRequested?.Invoke();
         _tray.Show();
+        _log.Info("灵动岛已收起为托盘图标");
     }
 
     [RelayCommand]
@@ -318,6 +346,7 @@ public sealed partial class IslandViewModel : ObservableObject
     {
         Collapsed = false;
         _tray.Hide();
+        _log.Info("灵动岛已从托盘恢复");
         if (_fullscreen.IsFullscreen)
         {
             // 仍处于全屏时保持隐藏，避免胶囊弹回全屏上层；退出全屏后由检测器恢复。
@@ -330,7 +359,11 @@ public sealed partial class IslandViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void Exit() => ExitRequested?.Invoke();
+    private void Exit()
+    {
+        _log.Info("用户请求退出灵动岛");
+        ExitRequested?.Invoke();
+    }
 
     // ==== 内部实现 ====
     private void OnSampleUpdated(object? sender, SampleUpdatedEventArgs args)

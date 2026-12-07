@@ -5,6 +5,7 @@ using System.Security.Principal;
 using System.Threading;
 using System.Windows;
 using System.Windows.Interop;
+using DynamicIsland.Models;
 using DynamicIsland.Native;
 using DynamicIsland.Services;
 using DynamicIsland.Services.Interfaces;
@@ -70,6 +71,7 @@ public partial class App : Application
         // PhotoService / FullscreenDetector 的定时器必须绑定 UI 线程 Dispatcher。
         services.AddSingleton(Dispatcher);
         services.AddSingleton<IConfigService, ConfigService>();
+        services.AddSingleton<ILogService, LogService>();
         services.AddSingleton<IScaleService, DpiScaleService>();
         services.AddSingleton<IThemeService, ThemeService>();
         services.AddSingleton<ISamplingService, SamplingService>();
@@ -86,8 +88,10 @@ public partial class App : Application
 
         _services = services.BuildServiceProvider();
         IErrorReportService error = _services.GetRequiredService<IErrorReportService>();
+        ILogService log = _services.GetRequiredService<ILogService>();
         error.RegisterViewer(ShowReport);
-        RegisterExceptionHooks(error);
+        RegisterExceptionHooks(error, log);
+        log.Info($"灵动岛启动，版本 {AppConstants.ProgramVersion}，日志目录：{log.LogDirectory}");
 
         _viewModel = _services.GetRequiredService<IslandViewModel>();
         _viewModel.OpenSettingsRequested += OpenSettings;
@@ -113,6 +117,7 @@ public partial class App : Application
     protected override void OnExit(ExitEventArgs e)
     {
         _isExiting = true;
+        _services?.GetRequiredService<ILogService>().Info("灵动岛退出");
         StopActivationListener();
 
         if (_services is not null)
@@ -405,19 +410,22 @@ public partial class App : Application
         _singleInstanceMutex = null;
     }
 
-    private void RegisterExceptionHooks(IErrorReportService error)
+    private void RegisterExceptionHooks(IErrorReportService error, ILogService log)
     {
         AppDomain.CurrentDomain.UnhandledException += (_, args) =>
         {
             if (args.ExceptionObject is Exception exception)
             {
                 error.Record("应用域", exception);
+                log.Error("应用域未处理异常", exception);
             }
         };
 
         DispatcherUnhandledException += (_, args) =>
         {
             args.Handled = true;
+            error.Record("界面线程", args.Exception);
+            log.Error("界面线程未处理异常", args.Exception);
             error.Show(args.Exception);
         };
     }
@@ -438,6 +446,7 @@ public partial class App : Application
             return;
         }
 
+        _services.GetRequiredService<ILogService>().Info("打开设置面板");
         SettingsViewModel viewModel = _services.GetRequiredService<SettingsViewModel>();
         SettingsWindow window = new(viewModel) { Owner = _islandWindow };
         _settingsWindow = window;
