@@ -20,6 +20,8 @@ public static class AppConstants
     public const double FitMaxPercent = 0.92;
 
     public const double PhotoFadeMs = 320;
+    /// <summary>轮换图统一按满列（五个普通监控列 + 网速列）比例裁剪，不随监控项开关变化。</summary>
+    public const double PhotoCropWidth = 556;
     public const int DefaultPhotoInterval = 25;
     public const double NetworkFullScale = 10 * 1024 * 1024;
 
@@ -62,14 +64,18 @@ public static class AppConstants
         ("net", "网速", 132),
     ];
 
-    /// <summary>按列定义求和计算总宽；电池列由硬件能力决定是否计入。</summary>
+    /// <summary>
+    /// 按满列（硬件支持的全部监控列）计算总宽。
+    /// 缩放比例与轮换图裁剪都以这个宽度为基准，不随监控项开关变化。
+    /// </summary>
     public static double StripWidth(bool hasBattery)
-    {
-        var columns = ActiveColumns(hasBattery);
-        return PadLeft + columns.Sum(c => c.Width)
-             + ColumnGap * (columns.Length - 1)
-             + ColumnGap + GearWidth + PadRight;
-    }
+        => StripWidth(ActiveColumns(hasBattery).Length, hasBattery);
+
+    /// <summary>
+    /// 按当前显示的列数计算总宽；列本身仍用等宽，因此宽度随列数线性增减。
+    /// </summary>
+    public static double StripWidth(int visibleColumns, bool hasBattery)
+        => PadLeft + visibleColumns * ColumnWidth(hasBattery) + GearWidth + PadRight;
 
     /// <summary>
     /// 每列等宽，并把列间距计入列宽，让指标之间的间隔完全一致；
@@ -81,7 +87,7 @@ public static class AppConstants
         return columns.Sum(c => c.Width) / columns.Length + ColumnGap;
     }
 
-    private static (string Key, string Label, double Width)[] ActiveColumns(bool hasBattery)
+    public static (string Key, string Label, double Width)[] ActiveColumns(bool hasBattery)
         => hasBattery
             ? AllColumns
             : AllColumns.Where(c => c.Key != "bat").ToArray();

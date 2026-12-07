@@ -58,7 +58,8 @@ public sealed partial class IslandViewModel : ObservableObject
         _tray = tray;
         _deviceInfo = deviceInfo;
         _isTopmost = config.Topmost;
-        _enabledMetrics = config.EnabledMetrics;
+        HasBattery = _sampling.GetBattery().Percent.HasValue;
+        _enabledMetrics = ReadUsableMetrics();
         _sampling.SetEnabledMetrics(_enabledMetrics);
 
         _sampling.SampleUpdated += OnSampleUpdated;
@@ -73,7 +74,6 @@ public sealed partial class IslandViewModel : ObservableObject
             _ui.InvokeAsync(() => HiddenForFullscreen = active);
         _config.Changed += (_, _) => OnConfigChanged();
 
-        HasBattery = _sampling.GetBattery().Percent.HasValue;
         BuildColumns();
         ApplyTheme();
 
@@ -105,7 +105,7 @@ public sealed partial class IslandViewModel : ObservableObject
 
         UpdateScale();
         ApplyValues();
-        _log.Info($"监控初始化完成，启用项：{string.Join(",", _enabledMetrics)}");
+        _log.Info($"监控初始化完成，显示 {Columns.Count} 列，启用项：{string.Join(",", _enabledMetrics)}");
     }
 
     // ==== 供视图订阅的动作 ====
@@ -189,8 +189,33 @@ public sealed partial class IslandViewModel : ObservableObject
     /// <summary>设置监控项开关；写入配置后由 OnConfigChanged 统一刷新采样与列。</summary>
     public void SetMetricEnabled(MetricKind kind, bool enabled)
     {
+        // 至少保留一个实际可显示的监控列，避免出现空灵动岛。
+        int visibleAfter = _enabledMetrics.Count(item => item != kind && IsVisibleMetric(item));
+        if (!enabled && visibleAfter == 0)
+        {
+            _log.Info("至少保留一个监控列，已忽略关闭操作");
+            MetricFlagsRevision++;
+            return;
+        }
+
         _config.SetMetricEnabled(kind, enabled);
         _log.Info($"监控项 {kind} 已{(enabled ? "开启" : "关闭")}");
+    }
+
+    /// <summary>无电池机器上电池列不参与显示，也不计入“至少一列”的判断。</summary>
+    private bool IsVisibleMetric(MetricKind kind) => HasBattery || kind != MetricKind.Battery;
+
+    /// <summary>读取配置中的监控项，必要时补开一个可显示项。</summary>
+    private IReadOnlySet<MetricKind> ReadUsableMetrics()
+    {
+        IReadOnlySet<MetricKind> enabled = _config.EnabledMetrics;
+        if (enabled.Any(IsVisibleMetric))
+        {
+            return enabled;
+        }
+
+        _config.SetMetricEnabled(MetricKind.Cpu, true);
+        return _config.EnabledMetrics;
     }
 
     /// <summary>当前显示占用率的 GPU 索引；-1 表示自动取全部卡中最大值（默认口径）。</summary>
@@ -426,6 +451,8 @@ public sealed partial class IslandViewModel : ObservableObject
             BuildColumns();
             ApplyTheme();
             UpdateScale();
+            _sampling.ResetClock();
+            _log.Info($"电池硬件状态变化，监控列 {Columns.Count} 个，已重启采样时钟");
         }
 
         foreach (MetricColumnViewModel column in Columns)
@@ -516,27 +543,38 @@ public sealed partial class IslandViewModel : ObservableObject
             IsTopmost = _config.Topmost;
         }
 
-        IReadOnlySet<MetricKind> enabled = _config.EnabledMetrics;
+        IReadOnlySet<MetricKind> enabled = ReadUsableMetrics();
         bool changed = enabled.Count != _enabledMetrics.Count
             || _enabledMetrics.Any(kind => !enabled.Contains(kind));
         if (changed)
         {
             _enabledMetrics = enabled;
+            // SetEnabledMetrics 会在列集合变化时重启采样时钟，让各列从同一拍开始。
             _sampling.SetEnabledMetrics(enabled);
             BuildColumns();
             ApplyTheme();
             UpdateScale();
             ApplyValues();
             MetricFlagsRevision++;
+            _log.Info($"监控列调整为 {Columns.Count} 个，采样时钟已重启");
         }
     }
 
     private void UpdateScale()
     {
-        double width = AppConstants.StripWidth(HasBattery);
-        _scale.Refresh(width);
+        // 缩放基准固定按满列计算：轮换图裁剪与整体比例不随列数变化。
+        double referenceWidth = AppConstants.StripWidth(HasBattery);
+        _scale.Refresh(referenceWidth);
         Fit = _scale.Fit;
-        BaseWidth = width;
+
+        // 实际窗口宽度随当前显示的列数增减。
+        double width = AppConstants.StripWidth(Columns.Count, HasBattery);
+        if (Math.Abs(BaseWidth - width) > 0.5)
+        {
+            BaseWidth = width;
+            _log.Info($"监控列 {Columns.Count} 个，灵动岛宽度调整为 {width:0.#}");
+        }
+
         BaseHeight = AppConstants.StripHeight + AppConstants.MorphGrow + AppConstants.MorphWindowPad;
     }
 

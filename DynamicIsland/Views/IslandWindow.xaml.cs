@@ -16,6 +16,7 @@ public partial class IslandWindow : Window
     private readonly IFullscreenDetector _fullscreen;
     private nint _handle;
     private bool _positioned;
+    private double _lastWidth;
 
     public IslandWindow(IslandViewModel viewModel, IFullscreenDetector fullscreen)
     {
@@ -120,7 +121,15 @@ public partial class IslandWindow : Window
     private void ApplyGeometry()
     {
         double fit = _viewModel.Fit;
-        Width = _viewModel.BaseWidth * fit;
+        double width = _viewModel.BaseWidth * fit;
+        // 列数增减只改宽度，中心点保持不变；用户拖过的位置不会被重新居中。
+        if (_positioned)
+        {
+            Left += (_lastWidth - width) / 2;
+        }
+
+        Width = width;
+        _lastWidth = width;
         Height = (AppConstants.StripHeight + AppConstants.MorphWindowPad) * fit;
         // 首次定位到顶部中央；之后用户拖动的位置不再被重算。
         if (!_positioned)
