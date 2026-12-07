@@ -5,12 +5,24 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using DynamicIsland.Models;
 using DynamicIsland.Services.Interfaces;
+using MonitorModule.Models;
 
 namespace DynamicIsland.ViewModels;
 
 /// <summary>设置面板状态：所有业务命令复用主 VM，关闭命令只作用于面板。</summary>
 public sealed partial class SettingsViewModel : ObservableObject
 {
+    private static readonly IReadOnlyDictionary<MetricKind, string> MetricLabels =
+        new Dictionary<MetricKind, string>
+        {
+            [MetricKind.Cpu] = "CPU 占用",
+            [MetricKind.Memory] = "内存占用",
+            [MetricKind.Gpu] = "GPU 占用",
+            [MetricKind.Disk] = "磁盘占用",
+            [MetricKind.Battery] = "电池状态",
+            [MetricKind.Network] = "实时网速",
+        };
+
     private readonly IslandViewModel _island;
     private readonly PropertyChangedEventHandler _onIslandPropertyChanged;
 
@@ -22,6 +34,14 @@ public sealed partial class SettingsViewModel : ObservableObject
         // 面板关闭时由 Detach() 退订，避免每次打开都向长生命周期的主 VM 挂一个新处理器。
         _onIslandPropertyChanged = OnIslandPropertyChanged;
         _island.PropertyChanged += _onIslandPropertyChanged;
+
+        MetricOptions = MetricLabels
+            .Select(pair => new MetricToggleViewModel(
+                pair.Key,
+                pair.Value,
+                () => _island.IsMetricEnabled(pair.Key),
+                enabled => _island.SetMetricEnabled(pair.Key, enabled)))
+            .ToArray();
     }
 
     /// <summary>设置窗口关闭时调用，退订主 VM 的属性通知。</summary>
@@ -54,6 +74,12 @@ public sealed partial class SettingsViewModel : ObservableObject
             case nameof(IslandViewModel.IsTopmost):
                 OnPropertyChanged(nameof(IsTopmost));
                 break;
+            case nameof(IslandViewModel.MetricFlagsRevision):
+                foreach (MetricToggleViewModel option in MetricOptions)
+                {
+                    option.Refresh();
+                }
+                break;
         }
     }
 
@@ -61,6 +87,7 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     public IReadOnlyList<ThemeOption> Themes => _island.ThemeItems();
     public int[] RefreshRates => [1, 2, 5];
+    public IReadOnlyList<MetricToggleViewModel> MetricOptions { get; }
 
     public ThemePalette Palette => _island.Palette;
     public string ProgramVersion => AppConstants.ProgramVersion;

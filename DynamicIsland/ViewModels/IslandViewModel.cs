@@ -26,9 +26,9 @@ public sealed partial class IslandViewModel : ObservableObject
     private readonly ITrayService _tray;
     private readonly IDeviceInfoService _deviceInfo;
     private bool _isTopmost;
-    // 后台采样频率快于 UI 消费能力时只保留最新一帧，避免 InvokeAsync 排队堆积旧快照。
+    private IReadOnlySet<MetricKind> _enabledMetrics;
+    // 后台采样频率快于 UI 消费能力时合并为一次 UI 刷新，避免 InvokeAsync 排队堆积。
     private readonly object _sampleGate = new();
-    private SampleSnapshot? _pendingSnapshot;
     private bool _applyScheduled;
 
     public IslandViewModel(
@@ -55,6 +55,8 @@ public sealed partial class IslandViewModel : ObservableObject
         _tray = tray;
         _deviceInfo = deviceInfo;
         _isTopmost = config.Topmost;
+        _enabledMetrics = config.EnabledMetrics;
+        _sampling.SetEnabledMetrics(_enabledMetrics);
 
         _sampling.SampleUpdated += OnSampleUpdated;
         _sampling.MonitorFaulted += (_, args) => _error.Record(args.Source, args.Exception);
@@ -64,8 +66,7 @@ public sealed partial class IslandViewModel : ObservableObject
             _ui.InvokeAsync(() => HiddenForFullscreen = active);
         _config.Changed += (_, _) => OnConfigChanged();
 
-        SampleSnapshot initial = _sampling.GetSnapshot();
-        HasBattery = initial.BatteryPercent.HasValue;
+        HasBattery = _sampling.GetBattery().Percent.HasValue;
         BuildColumns();
         ApplyTheme();
 
@@ -90,7 +91,7 @@ public sealed partial class IslandViewModel : ObservableObject
         AutoStart = _autoStart.IsEnabled;
 
         UpdateScale();
-        ApplySnapshot(initial);
+        ApplyValues();
     }
 
     // ==== 供视图订阅的动作 ====
@@ -122,6 +123,8 @@ public sealed partial class IslandViewModel : ObservableObject
     [ObservableProperty] private bool fullscreenHide;
     [ObservableProperty] private int refreshSeconds;
     [ObservableProperty] private int photoIntervalSeconds;
+    // 监控项开关变化时自增，供设置面板刷新勾选状态。
+    [ObservableProperty] private int metricFlagsRevision;
     [ObservableProperty] private double fit = 1;
     [ObservableProperty] private double baseWidth = 500;
     [ObservableProperty] private double baseHeight = 54;
@@ -139,6 +142,12 @@ public sealed partial class IslandViewModel : ObservableObject
         }
     }
 
+    /// <summary>监控项是否参与采集与显示。</summary>
+    public bool IsMetricEnabled(MetricKind kind) => _enabledMetrics.Contains(kind);
+
+    /// <summary>设置监控项开关；写入配置后由 OnConfigChanged 统一刷新采样与列。</summary>
+    public void SetMetricEnabled(MetricKind kind, bool enabled) => _config.SetMetricEnabled(kind, enabled);
+
     /// <summary>当前显示占用率的 GPU 索引；-1 表示自动取全部卡中最大值（默认口径）。</summary>
     [ObservableProperty] private int selectedGpuIndex = -1;
 
@@ -154,7 +163,7 @@ public sealed partial class IslandViewModel : ObservableObject
         SelectedGpuIndex = index;
         try
         {
-            ApplySnapshot(_sampling.GetSnapshot());
+            ApplyValues();
         }
         catch
         {
@@ -287,7 +296,6 @@ public sealed partial class IslandViewModel : ObservableObject
     {
         lock (_sampleGate)
         {
-            _pendingSnapshot = args.Snapshot;
             if (_applyScheduled)
             {
                 return;
@@ -296,20 +304,15 @@ public sealed partial class IslandViewModel : ObservableObject
             _applyScheduled = true;
         }
 
+        // 事件只作为刷新信号；数值从采样服务的单指标入口读取。
         _ = _ui.InvokeAsync(() =>
         {
-            SampleSnapshot? snapshot;
             lock (_sampleGate)
             {
-                snapshot = _pendingSnapshot;
-                _pendingSnapshot = null;
                 _applyScheduled = false;
             }
 
-            if (snapshot is not null)
-            {
-                ApplySnapshot(snapshot);
-            }
+            ApplyValues();
         });
     }
 
@@ -331,16 +334,21 @@ public sealed partial class IslandViewModel : ObservableObject
                 "bat" => MetricKind.Battery,
                 _ => MetricKind.Network,
             };
-            Columns.Add(new MetricColumnViewModel(kind, label, uniformWidth));
+            if (_enabledMetrics.Contains(kind))
+            {
+                Columns.Add(new MetricColumnViewModel(kind, label, uniformWidth));
+            }
         }
     }
 
-    private void ApplySnapshot(SampleSnapshot snapshot)
+    /// <summary>按列读取各自的最新值，不再从合并快照统一取数。</summary>
+    private void ApplyValues()
     {
         // 电池热插拔：硬件能力变化时重建列并重算宽度。
-        if (snapshot.BatteryPercent.HasValue != HasBattery)
+        bool hasBattery = _sampling.GetBattery().Percent.HasValue;
+        if (hasBattery != HasBattery)
         {
-            HasBattery = snapshot.BatteryPercent.HasValue;
+            HasBattery = hasBattery;
             BuildColumns();
             ApplyTheme();
             UpdateScale();
@@ -351,29 +359,33 @@ public sealed partial class IslandViewModel : ObservableObject
             switch (column.Kind)
             {
                 case MetricKind.Cpu:
-                    column.Update(snapshot.CpuUsage, Formatting.Percent(snapshot.CpuUsage));
+                    double cpu = _sampling.GetCpuUsage();
+                    column.Update(cpu, Formatting.Percent(cpu));
                     break;
                 case MetricKind.Memory:
-                    column.Update(snapshot.MemoryUsage, Formatting.Percent(snapshot.MemoryUsage));
+                    double memory = _sampling.GetMemoryUsage();
+                    column.Update(memory, Formatting.Percent(memory));
                     break;
                 case MetricKind.Gpu:
-                    double? gpuUsage = SelectedGpuIndex is >= 0 && SelectedGpuIndex < snapshot.GpuUsages.Count
-                        ? snapshot.GpuUsages[SelectedGpuIndex]
-                        : snapshot.MaxGpuUsage;
+                    IReadOnlyList<double?> usages = _sampling.GetGpuUsages();
+                    double? gpuUsage = SelectedGpuIndex is >= 0 && SelectedGpuIndex < usages.Count
+                        ? usages[SelectedGpuIndex]
+                        : _sampling.GetMaxGpuUsage();
                     column.Update(gpuUsage ?? 0,
                         gpuUsage is null ? "—" : Formatting.Percent(gpuUsage.Value));
                     break;
                 case MetricKind.Disk:
-                    column.Update(snapshot.DiskUsage, Formatting.Percent(snapshot.DiskUsage));
+                    double disk = _sampling.GetDiskUsage();
+                    column.Update(disk, Formatting.Percent(disk));
                     break;
                 case MetricKind.Battery:
-                    column.Update((snapshot.BatteryPercent ?? 0) / 100.0,
-                        snapshot.BatteryPercent is null ? "—"
-                            : $"{(snapshot.IsCharging ? "⚡" : string.Empty)}{snapshot.BatteryPercent:0}%");
+                    (float? battery, bool charging) = _sampling.GetBattery();
+                    column.Update((battery ?? 0) / 100.0,
+                        battery is null ? "—"
+                            : $"{(charging ? "⚡" : string.Empty)}{battery:0}%");
                     break;
                 case MetricKind.Network:
-                    double down = snapshot.NetworkDownloadBytesPerSecond;
-                    double up = snapshot.NetworkUploadBytesPerSecond;
+                    (double down, double up) = _sampling.GetNetworkRate();
                     // 圆环取两个方向中较大者，避免只看合计时低估占用。
                     column.Update(
                         Math.Max(down, up) / AppConstants.NetworkFullScale,
@@ -381,7 +393,6 @@ public sealed partial class IslandViewModel : ObservableObject
                     break;
             }
         }
-
     }
 
     private void ApplyTheme()
@@ -418,6 +429,20 @@ public sealed partial class IslandViewModel : ObservableObject
         if (_isTopmost != _config.Topmost)
         {
             IsTopmost = _config.Topmost;
+        }
+
+        IReadOnlySet<MetricKind> enabled = _config.EnabledMetrics;
+        bool changed = enabled.Count != _enabledMetrics.Count
+            || _enabledMetrics.Any(kind => !enabled.Contains(kind));
+        if (changed)
+        {
+            _enabledMetrics = enabled;
+            _sampling.SetEnabledMetrics(enabled);
+            BuildColumns();
+            ApplyTheme();
+            UpdateScale();
+            ApplyValues();
+            MetricFlagsRevision++;
         }
     }
 
