@@ -1,11 +1,9 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using System.Text;
 
 namespace DynamicIsland.Native;
 
 // ==== 窗口 API ====
-// 常规调用用 LibraryImport；GetClassNameW 因 StringBuilder 不受源生成器支持而保留 DllImport。
 // 高 DPI 感知由 app.manifest 声明（PerMonitorV2），WPF 自行适配，不再手动调进程级 API。
 internal static partial class WindowApi
 {
@@ -37,25 +35,6 @@ internal static partial class WindowApi
     [UnmanagedCallConv(CallConvs = [typeof(CallConvStdcall)])]
     internal static partial nint GetWindowLongPtr(nint window, int index);
 
-    [LibraryImport("user32.dll", EntryPoint = "GetParent")]
-    [UnmanagedCallConv(CallConvs = [typeof(CallConvStdcall)])]
-    internal static partial nint GetParent(nint window);
-
-    [LibraryImport("user32.dll", EntryPoint = "GetWindowRect", SetLastError = true)]
-    [UnmanagedCallConv(CallConvs = [typeof(CallConvStdcall)])]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    internal static partial bool GetWindowRect(nint window, out Rect rect);
-
-    [LibraryImport("user32.dll", EntryPoint = "GetSystemMetrics")]
-    [UnmanagedCallConv(CallConvs = [typeof(CallConvStdcall)])]
-    internal static partial int GetSystemMetrics(int index);
-
-    // ==== 为什么这里保留 DllImport ====
-    // 源生成器不支持 StringBuilder 输出参数；
-    // GetClassNameW 需要用 StringBuilder 接收 UTF-16 类名，因此不能迁移。
-    [DllImport("user32.dll", EntryPoint = "GetClassNameW", CharSet = CharSet.Unicode, SetLastError = true)]
-    internal static extern int GetClassName(nint window, [Out] StringBuilder className, int maxCount);
-
     [LibraryImport("user32.dll", EntryPoint = "CreateRoundRectRgn")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvStdcall)])]
     internal static partial nint CreateRoundRectRgn(int left, int top, int right, int bottom, int width, int height);
@@ -68,63 +47,6 @@ internal static partial class WindowApi
     [UnmanagedCallConv(CallConvs = [typeof(CallConvStdcall)])]
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static partial bool DeleteObject(nint handle);
-
-    [StructLayout(LayoutKind.Sequential)]
-    internal struct Rect
-    {
-        public int Left;
-        public int Top;
-        public int Right;
-        public int Bottom;
-    }
-
-    private static readonly string[] DesktopClasses =
-        ["Progman", "WorkerW", "Shell_TrayWnd", "MultitaskingViewFrame"];
-
-    /// <summary>前台窗口是否覆盖整个主屏；排除桌面与任务栏类窗口。</summary>
-    internal static bool IsFullscreenForeground(nint ownHandle)
-    {
-        try
-        {
-            nint foreground = GetForegroundWindow();
-            if (foreground == nint.Zero || foreground == ownHandle)
-            {
-                return false;
-            }
-
-            for (nint parent = GetParent(foreground); parent != nint.Zero; parent = GetParent(parent))
-            {
-                foreground = parent;
-            }
-
-            StringBuilder name = new(256);
-            int length = GetClassName(foreground, name, name.Capacity);
-            if (length == 0)
-            {
-                // 取不到类名时保守按非全屏处理，避免误隐藏胶囊。
-                return false;
-            }
-
-            if (DesktopClasses.Contains(name.ToString()))
-            {
-                return false;
-            }
-
-            if (!GetWindowRect(foreground, out Rect rect))
-            {
-                return false;
-            }
-
-            int screenWidth = GetSystemMetrics(0);
-            int screenHeight = GetSystemMetrics(1);
-            return rect.Left <= 1 && rect.Top <= 1
-                && rect.Right >= screenWidth - 1 && rect.Bottom >= screenHeight - 1;
-        }
-        catch
-        {
-            return false;
-        }
-    }
 
     /// <summary>把窗口切到前台；最小化时先还原。与 UseHelp 的单实例激活口径一致。</summary>
     internal static void BringToFront(nint window)

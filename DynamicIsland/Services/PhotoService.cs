@@ -8,7 +8,7 @@ using DynamicIsland.Services.Interfaces;
 
 namespace DynamicIsland.Services;
 
-/// <summary>外部轮播图：按 556:44 居中裁剪、1200px 宽输出 PNG，并提供交叉淡化用的当前图。</summary>
+/// <summary>外部轮播图：按满列比例居中裁剪、1200px 宽输出 PNG，并提供交叉淡化用的当前图。</summary>
 public sealed class PhotoService(IConfigService config, Dispatcher dispatcher) : IPhotoService
 {
     private readonly DispatcherTimer _timer = new(TimeSpan.FromSeconds(config.PhotoInterval), DispatcherPriority.Background, OnTick, dispatcher);
@@ -141,7 +141,7 @@ public sealed class PhotoService(IConfigService config, Dispatcher dispatcher) :
     }
 
     // ==== 裁剪 ====
-    // 556:44 是裁剪比例；输出固定 1200px 宽，保持同一张底图的读数对比度。
+    // 按满列比例裁剪；输出固定 1200px 宽，保持同一张底图的读数对比度。
     private static void CropAndSave(string source, string target)
     {
         BitmapImage bitmap = new();
@@ -151,7 +151,7 @@ public sealed class PhotoService(IConfigService config, Dispatcher dispatcher) :
         bitmap.EndInit();
         bitmap.Freeze();
 
-        const double ratio = 556.0 / 44.0;
+        double ratio = AppConstants.PhotoCropWidth / AppConstants.StripHeight;
         double sourceRatio = (double)bitmap.PixelWidth / bitmap.PixelHeight;
         int cropWidth;
         int cropHeight;

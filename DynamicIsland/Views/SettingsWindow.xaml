@@ -7,15 +7,16 @@
         ResizeMode="NoResize"
         ShowInTaskbar="False"
         Background="{Binding Palette.CardBg}"
-        MinWidth="316" MinHeight="380">
+        MinWidth="316" MinHeight="420">
     <Window.InputBindings>
         <KeyBinding Key="Escape" Command="{Binding CloseCommand}" />
     </Window.InputBindings>
 
     <Border Padding="8">
-        <Grid Width="300" Height="546">
+        <Grid Width="300" Height="680">
             <Grid.RowDefinitions>
                 <RowDefinition Height="36" />
+                <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
@@ -75,25 +76,40 @@
             <StackPanel Grid.Row="6" Margin="0,12,0,0">
                 <CheckBox Content="开机自启动" IsChecked="{Binding AutoStart}"
                           Foreground="{Binding Palette.Text}" />
-                <CheckBox Content="全屏时自动隐藏" IsChecked="{Binding FullscreenHide}"
-                          Margin="0,6,0,0" Foreground="{Binding Palette.Text}" />
                 <CheckBox Content="置顶灵动岛" IsChecked="{Binding IsTopmost}"
                           Margin="0,6,0,0" Foreground="{Binding Palette.Text}" />
+                <TextBlock Text="关闭后全屏应用会盖住灵动岛"
+                           FontSize="10" Foreground="{Binding Palette.Muted}" Margin="0,3,0,0" />
             </StackPanel>
 
-            <Button Grid.Row="7" Margin="0,14,0,0" Height="30" Content="收起为托盘图标"
+            <StackPanel Grid.Row="7" Margin="0,14,0,0">
+                <TextBlock Text="更多设置 / 监控项" FontSize="11" Foreground="{Binding Palette.Muted}" />
+                <ItemsControl ItemsSource="{Binding MetricOptions}" Margin="0,4,0,0">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <CheckBox Content="{Binding Label}" IsChecked="{Binding IsEnabled, Mode=TwoWay}"
+                                      Margin="0,2,0,0"
+                                      Foreground="{Binding DataContext.Palette.Text, RelativeSource={RelativeSource AncestorType=Window}}" />
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <TextBlock Text="至少保留一个监控项，宽度会随列数变化"
+                           FontSize="10" Foreground="{Binding Palette.Muted}" Margin="0,4,0,0" />
+            </StackPanel>
+
+            <Button Grid.Row="8" Margin="0,14,0,0" Height="30" Content="收起为托盘图标"
                     Command="{Binding CollapseToTrayCommand}" />
 
-            <Button Grid.Row="8" Margin="0,8,0,0" Height="30" Content="访问项目仓库"
+            <Button Grid.Row="9" Margin="0,8,0,0" Height="30" Content="访问项目仓库"
                     Command="{Binding OpenRepositoryCommand}" />
 
-            <Button Grid.Row="9" Margin="0,8,0,0" Height="30" Content="退出灵动岛"
+            <Button Grid.Row="10" Margin="0,8,0,0" Height="30" Content="退出灵动岛"
                     Command="{Binding ExitCommand}"
                     Background="{Binding Palette.DangerBg}"
                     Foreground="{Binding Palette.DangerText}"
                     BorderBrush="{Binding Palette.DangerStroke}" />
 
-            <TextBlock Grid.Row="10" VerticalAlignment="Bottom" HorizontalAlignment="Center"
+            <TextBlock Grid.Row="11" VerticalAlignment="Bottom" HorizontalAlignment="Center"
                        Text="{Binding ProgramVersion, StringFormat=版本 {0}}"
                        Foreground="{Binding Palette.Muted}" FontSize="10" />
         </Grid>

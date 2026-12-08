@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using DynamicIsland.Models;
 using DynamicIsland.Services.Interfaces;
 using DynamicIsland.Themes;
+using MonitorModule.Models;
 
 namespace DynamicIsland.Services;
 
@@ -15,6 +16,18 @@ namespace DynamicIsland.Services;
 public sealed class ConfigService : IConfigService
 {
     private readonly JsonObject _root;
+    // 配置键与监控项的映射；未写入配置的项默认启用。
+    private static readonly IReadOnlyDictionary<MetricKind, string> MetricKeys =
+        new Dictionary<MetricKind, string>
+        {
+            [MetricKind.Cpu] = "cpu",
+            [MetricKind.Memory] = "mem",
+            [MetricKind.Gpu] = "gpu",
+            [MetricKind.Disk] = "disk",
+            [MetricKind.Battery] = "bat",
+            [MetricKind.Network] = "net",
+        };
+
     // 原始文件存在但无法解析时置位，首次写盘前先备份原文件，避免手工维护的未知内容丢失。
     private bool _backupOriginalBeforeSave;
     private readonly JsonSerializerOptions _options = new()
@@ -28,6 +41,23 @@ public sealed class ConfigService : IConfigService
         // 配置随程序放在安装目录，避免用户目录策略/权限差异；目录不可写时主程序会先提权。
         ConfigPath = Path.Combine(AppContext.BaseDirectory, AppConstants.ConfigFile);
         _root = Load();
+        RemoveLegacyKeys();
+    }
+
+    /// <summary>
+    /// 已下线功能残留在 config.json 里的键，启动时直接删掉，避免无用配置越积越多。
+    /// 「全屏时自动隐藏」已移除，全屏遮挡改由关闭「置顶灵动岛」实现。
+    /// </summary>
+    private void RemoveLegacyKeys()
+    {
+        const string legacyKey = "fullscreen_hide";
+        if (!_root.ContainsKey(legacyKey))
+        {
+            return;
+        }
+
+        _root.Remove(legacyKey);
+        Save();
     }
 
     public event EventHandler? Changed;
@@ -63,9 +93,35 @@ public sealed class ConfigService : IConfigService
         }
     }
 
-    public bool FullscreenHide => ReadBool("fullscreen_hide") ?? false;
+    // 默认不置顶：关闭置顶后全屏应用会自然盖住灵动岛，无需额外的全屏隐藏逻辑。
+    public bool Topmost => ReadBool("topmost") ?? false;
 
-    public bool Topmost => ReadBool("topmost") ?? true;
+    public IReadOnlySet<MetricKind> EnabledMetrics
+    {
+        get
+        {
+            HashSet<MetricKind> enabled = [];
+            foreach (MetricKind kind in MetricKeys.Keys)
+            {
+                if (IsMetricEnabled(kind))
+                {
+                    enabled.Add(kind);
+                }
+            }
+
+            return enabled;
+        }
+    }
+
+    public bool IsMetricEnabled(MetricKind kind)
+    {
+        if (!MetricKeys.TryGetValue(kind, out string? key))
+        {
+            return true;
+        }
+
+        return ReadMetricBool(key) ?? true;
+    }
 
     public void SetTheme(string theme)
     {
@@ -118,17 +174,6 @@ public sealed class ConfigService : IConfigService
         SaveAndNotify();
     }
 
-    public void SetFullscreenHide(bool enabled)
-    {
-        if (FullscreenHide == enabled)
-        {
-            return;
-        }
-
-        _root["fullscreen_hide"] = enabled;
-        SaveAndNotify();
-    }
-
     public void SetTopmost(bool enabled)
     {
         if (Topmost == enabled)
@@ -137,6 +182,23 @@ public sealed class ConfigService : IConfigService
         }
 
         _root["topmost"] = enabled;
+        SaveAndNotify();
+    }
+
+    public void SetMetricEnabled(MetricKind kind, bool enabled)
+    {
+        if (!MetricKeys.TryGetValue(kind, out string? key) || IsMetricEnabled(kind) == enabled)
+        {
+            return;
+        }
+
+        if (_root["metrics"] is not JsonObject metrics)
+        {
+            metrics = new JsonObject();
+            _root["metrics"] = metrics;
+        }
+
+        metrics[key] = enabled;
         SaveAndNotify();
     }
 
@@ -185,7 +247,15 @@ public sealed class ConfigService : IConfigService
             ? result
             : null;
 
-    private void SaveAndNotify()
+    private bool? ReadMetricBool(string key)
+        => _root["metrics"] is JsonObject metrics
+           && metrics.TryGetPropertyValue(key, out JsonNode? node)
+           && node is JsonValue value
+           && value.TryGetValue<bool>(out bool result)
+            ? result
+            : null;
+
+    private void Save()
     {
         try
         {
@@ -217,7 +287,11 @@ public sealed class ConfigService : IConfigService
         {
             // 配置写失败不影响主程序运行。
         }
+    }
 
+    private void SaveAndNotify()
+    {
+        Save();
         Changed?.Invoke(this, EventArgs.Empty);
     }
 }

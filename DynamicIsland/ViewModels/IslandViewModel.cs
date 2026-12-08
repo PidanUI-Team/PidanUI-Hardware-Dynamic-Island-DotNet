@@ -20,15 +20,15 @@ public sealed partial class IslandViewModel : ObservableObject
     private readonly IThemeService _theme;
     private readonly IPhotoService _photo;
     private readonly IScaleService _scale;
-    private readonly IFullscreenDetector _fullscreen;
     private readonly IAutoStartService _autoStart;
     private readonly IErrorReportService _error;
+    private readonly ILogService _log;
     private readonly ITrayService _tray;
     private readonly IDeviceInfoService _deviceInfo;
     private bool _isTopmost;
-    // 后台采样频率快于 UI 消费能力时只保留最新一帧，避免 InvokeAsync 排队堆积旧快照。
+    private IReadOnlySet<MetricKind> _enabledMetrics;
+    // 后台采样频率快于 UI 消费能力时合并为一次 UI 刷新，避免 InvokeAsync 排队堆积。
     private readonly object _sampleGate = new();
-    private SampleSnapshot? _pendingSnapshot;
     private bool _applyScheduled;
 
     public IslandViewModel(
@@ -37,9 +37,9 @@ public sealed partial class IslandViewModel : ObservableObject
         IThemeService theme,
         IPhotoService photo,
         IScaleService scale,
-        IFullscreenDetector fullscreen,
         IAutoStartService autoStart,
         IErrorReportService error,
+        ILogService log,
         ITrayService tray,
         IDeviceInfoService deviceInfo)
     {
@@ -49,23 +49,26 @@ public sealed partial class IslandViewModel : ObservableObject
         _theme = theme;
         _photo = photo;
         _scale = scale;
-        _fullscreen = fullscreen;
         _autoStart = autoStart;
         _error = error;
+        _log = log;
         _tray = tray;
         _deviceInfo = deviceInfo;
         _isTopmost = config.Topmost;
+        HasBattery = _sampling.GetBattery().Percent.HasValue;
+        _enabledMetrics = ReadUsableMetrics();
+        _sampling.SetEnabledMetrics(_enabledMetrics);
 
         _sampling.SampleUpdated += OnSampleUpdated;
-        _sampling.MonitorFaulted += (_, args) => _error.Record(args.Source, args.Exception);
+        _sampling.MonitorFaulted += (_, args) =>
+        {
+            _error.Record(args.Source, args.Exception);
+            _log.Error($"监控采集异常（{args.Source}）", args.Exception);
+        };
         _theme.ThemeChanged += (_, _) => ApplyTheme();
         _photo.Changed += (_, _) => ApplyPhoto();
-        _fullscreen.StateChanged += (_, active) =>
-            _ui.InvokeAsync(() => HiddenForFullscreen = active);
         _config.Changed += (_, _) => OnConfigChanged();
 
-        SampleSnapshot initial = _sampling.GetSnapshot();
-        HasBattery = initial.BatteryPercent.HasValue;
         BuildColumns();
         ApplyTheme();
 
@@ -85,12 +88,11 @@ public sealed partial class IslandViewModel : ObservableObject
         RefreshSeconds = _config.RefreshInterval;
         _sampling.Interval = TimeSpan.FromSeconds(RefreshSeconds);
         PhotoIntervalSeconds = _config.PhotoInterval;
-        FullscreenHide = _config.FullscreenHide;
-        _fullscreen.IsEnabled = FullscreenHide;
         AutoStart = _autoStart.IsEnabled;
 
         UpdateScale();
-        ApplySnapshot(initial);
+        ApplyValues();
+        _log.Info($"监控初始化完成，显示 {Columns.Count} 列，启用项：{string.Join(",", _enabledMetrics)}");
     }
 
     // ==== 供视图订阅的动作 ====
@@ -99,6 +101,7 @@ public sealed partial class IslandViewModel : ObservableObject
     public event Action? ExitRequested;
     public event Action? HideRequested;
     public event Action? ShowRequested;
+    public event Action? ResetPositionRequested;
 
     public ObservableCollection<MetricColumnViewModel> Columns { get; } = [];
 
@@ -116,27 +119,71 @@ public sealed partial class IslandViewModel : ObservableObject
     [ObservableProperty] private ImageSource? panelImage;
     [ObservableProperty] private bool photoOn;
     [ObservableProperty] private bool hasBattery;
-    [ObservableProperty] private bool hiddenForFullscreen;
     [ObservableProperty] private bool collapsed;
     [ObservableProperty] private bool autoStart;
-    [ObservableProperty] private bool fullscreenHide;
     [ObservableProperty] private int refreshSeconds;
     [ObservableProperty] private int photoIntervalSeconds;
+    // 监控项开关变化时自增，供设置面板刷新勾选状态。
+    [ObservableProperty] private int metricFlagsRevision;
     [ObservableProperty] private double fit = 1;
     [ObservableProperty] private double baseWidth = 500;
     [ObservableProperty] private double baseHeight = 54;
 
-    /// <summary>主窗置顶状态，直接持久化，不写注册表。</summary>
+    /// <summary>
+    /// 主窗置顶状态，直接持久化，不写注册表。
+    /// 关闭后灵动岛不再压在 Z 序顶部，全屏应用会自然盖住它。
+    /// </summary>
     public bool IsTopmost
     {
         get => _isTopmost;
         set
         {
-            if (SetProperty(ref _isTopmost, value))
+            if (!SetProperty(ref _isTopmost, value))
             {
-                _config.SetTopmost(value);
+                return;
             }
+
+            _config.SetTopmost(value);
+            _log.Info($"置顶灵动岛已{(value ? "开启" : "关闭")}");
         }
+    }
+
+    [RelayCommand]
+    private void ToggleTopmost() => IsTopmost = !IsTopmost;
+
+    /// <summary>监控项是否参与采集与显示。</summary>
+    public bool IsMetricEnabled(MetricKind kind) => _enabledMetrics.Contains(kind);
+
+    /// <summary>设置监控项开关；写入配置后由 OnConfigChanged 统一刷新采样与列。</summary>
+    public void SetMetricEnabled(MetricKind kind, bool enabled)
+    {
+        // 至少保留一个实际可显示的监控列，避免出现空灵动岛。
+        int visibleAfter = _enabledMetrics.Count(item => item != kind && IsVisibleMetric(item));
+        if (!enabled && visibleAfter == 0)
+        {
+            _log.Info("至少保留一个监控列，已忽略关闭操作");
+            MetricFlagsRevision++;
+            return;
+        }
+
+        _config.SetMetricEnabled(kind, enabled);
+        _log.Info($"监控项 {kind} 已{(enabled ? "开启" : "关闭")}");
+    }
+
+    /// <summary>无电池机器上电池列不参与显示，也不计入“至少一列”的判断。</summary>
+    private bool IsVisibleMetric(MetricKind kind) => HasBattery || kind != MetricKind.Battery;
+
+    /// <summary>读取配置中的监控项，必要时补开一个可显示项。</summary>
+    private IReadOnlySet<MetricKind> ReadUsableMetrics()
+    {
+        IReadOnlySet<MetricKind> enabled = _config.EnabledMetrics;
+        if (enabled.Any(IsVisibleMetric))
+        {
+            return enabled;
+        }
+
+        _config.SetMetricEnabled(MetricKind.Cpu, true);
+        return _config.EnabledMetrics;
     }
 
     /// <summary>当前显示占用率的 GPU 索引；-1 表示自动取全部卡中最大值（默认口径）。</summary>
@@ -152,9 +199,10 @@ public sealed partial class IslandViewModel : ObservableObject
     private void SelectGpu(int index)
     {
         SelectedGpuIndex = index;
+        _log.Info($"切换 GPU 显示：{(index < 0 ? "全部（取最大）" : $"GPU {index}")}");
         try
         {
-            ApplySnapshot(_sampling.GetSnapshot());
+            ApplyValues();
         }
         catch
         {
@@ -166,6 +214,14 @@ public sealed partial class IslandViewModel : ObservableObject
     [RelayCommand]
     private void OpenSettings() => OpenSettingsRequested?.Invoke();
 
+    /// <summary>把灵动岛窗口恢复到屏幕顶端中央。</summary>
+    [RelayCommand]
+    private void ResetPosition()
+    {
+        _log.Info("重置灵动岛位置");
+        ResetPositionRequested?.Invoke();
+    }
+
     [RelayCommand]
     private void SetTheme(string key)
     {
@@ -175,6 +231,7 @@ public sealed partial class IslandViewModel : ObservableObject
         }
 
         _theme.SetTheme(key);
+        _log.Info($"切换主题：{key}");
     }
 
     [RelayCommand]
@@ -188,6 +245,7 @@ public sealed partial class IslandViewModel : ObservableObject
         RefreshSeconds = seconds;
         _sampling.Interval = TimeSpan.FromSeconds(seconds);
         _config.SetRefreshInterval(seconds);
+        _log.Info($"刷新频率调整为 {seconds} 秒");
     }
 
     [RelayCommand]
@@ -196,19 +254,7 @@ public sealed partial class IslandViewModel : ObservableObject
         bool enable = !AutoStart;
         _autoStart.SetEnabled(enable);
         AutoStart = _autoStart.IsEnabled;
-    }
-
-    [RelayCommand]
-    private void ToggleFullscreenHide()
-    {
-        FullscreenHide = !FullscreenHide;
-        _fullscreen.IsEnabled = FullscreenHide;
-        _config.SetFullscreenHide(FullscreenHide);
-        if (!FullscreenHide)
-        {
-            HiddenForFullscreen = false;
-            ShowRequested?.Invoke();
-        }
+        _log.Info($"开机自启动已{(enable ? "开启" : "关闭")}");
     }
 
     [RelayCommand]
@@ -236,10 +282,15 @@ public sealed partial class IslandViewModel : ObservableObject
         }
 
         PhotoOn = _photo.Enabled;
+        _log.Info($"图片轮换已{(PhotoOn ? "开启" : "关闭")}");
     }
 
     [RelayCommand]
-    private void SetPhotoInterval(int seconds) => _photo.SetInterval(seconds);
+    private void SetPhotoInterval(int seconds)
+    {
+        _photo.SetInterval(seconds);
+        _log.Info($"轮换间隔调整为 {seconds} 秒");
+    }
 
     [RelayCommand]
     private void NextPhoto() => _photo.Next();
@@ -261,6 +312,7 @@ public sealed partial class IslandViewModel : ObservableObject
         Collapsed = true;
         HideRequested?.Invoke();
         _tray.Show();
+        _log.Info("灵动岛已收起为托盘图标");
     }
 
     [RelayCommand]
@@ -268,26 +320,22 @@ public sealed partial class IslandViewModel : ObservableObject
     {
         Collapsed = false;
         _tray.Hide();
-        if (_fullscreen.IsFullscreen)
-        {
-            // 仍处于全屏时保持隐藏，避免胶囊弹回全屏上层；退出全屏后由检测器恢复。
-            HiddenForFullscreen = true;
-            return;
-        }
-
-        HiddenForFullscreen = false;
+        _log.Info("灵动岛已从托盘恢复");
         ShowRequested?.Invoke();
     }
 
     [RelayCommand]
-    private void Exit() => ExitRequested?.Invoke();
+    private void Exit()
+    {
+        _log.Info("用户请求退出灵动岛");
+        ExitRequested?.Invoke();
+    }
 
     // ==== 内部实现 ====
     private void OnSampleUpdated(object? sender, SampleUpdatedEventArgs args)
     {
         lock (_sampleGate)
         {
-            _pendingSnapshot = args.Snapshot;
             if (_applyScheduled)
             {
                 return;
@@ -296,20 +344,15 @@ public sealed partial class IslandViewModel : ObservableObject
             _applyScheduled = true;
         }
 
+        // 事件只作为刷新信号；数值从采样服务的单指标入口读取。
         _ = _ui.InvokeAsync(() =>
         {
-            SampleSnapshot? snapshot;
             lock (_sampleGate)
             {
-                snapshot = _pendingSnapshot;
-                _pendingSnapshot = null;
                 _applyScheduled = false;
             }
 
-            if (snapshot is not null)
-            {
-                ApplySnapshot(snapshot);
-            }
+            ApplyValues();
         });
     }
 
@@ -331,19 +374,26 @@ public sealed partial class IslandViewModel : ObservableObject
                 "bat" => MetricKind.Battery,
                 _ => MetricKind.Network,
             };
-            Columns.Add(new MetricColumnViewModel(kind, label, uniformWidth));
+            if (_enabledMetrics.Contains(kind))
+            {
+                Columns.Add(new MetricColumnViewModel(kind, label, uniformWidth));
+            }
         }
     }
 
-    private void ApplySnapshot(SampleSnapshot snapshot)
+    /// <summary>按列读取各自的最新值，不再从合并快照统一取数。</summary>
+    private void ApplyValues()
     {
         // 电池热插拔：硬件能力变化时重建列并重算宽度。
-        if (snapshot.BatteryPercent.HasValue != HasBattery)
+        bool hasBattery = _sampling.GetBattery().Percent.HasValue;
+        if (hasBattery != HasBattery)
         {
-            HasBattery = snapshot.BatteryPercent.HasValue;
+            HasBattery = hasBattery;
             BuildColumns();
             ApplyTheme();
             UpdateScale();
+            _sampling.ResetClock();
+            _log.Info($"电池硬件状态变化，监控列 {Columns.Count} 个，已重启采样时钟");
         }
 
         foreach (MetricColumnViewModel column in Columns)
@@ -351,29 +401,33 @@ public sealed partial class IslandViewModel : ObservableObject
             switch (column.Kind)
             {
                 case MetricKind.Cpu:
-                    column.Update(snapshot.CpuUsage, Formatting.Percent(snapshot.CpuUsage));
+                    double cpu = _sampling.GetCpuUsage();
+                    column.Update(cpu, Formatting.Percent(cpu));
                     break;
                 case MetricKind.Memory:
-                    column.Update(snapshot.MemoryUsage, Formatting.Percent(snapshot.MemoryUsage));
+                    double memory = _sampling.GetMemoryUsage();
+                    column.Update(memory, Formatting.Percent(memory));
                     break;
                 case MetricKind.Gpu:
-                    double? gpuUsage = SelectedGpuIndex is >= 0 && SelectedGpuIndex < snapshot.GpuUsages.Count
-                        ? snapshot.GpuUsages[SelectedGpuIndex]
-                        : snapshot.MaxGpuUsage;
+                    IReadOnlyList<double?> usages = _sampling.GetGpuUsages();
+                    double? gpuUsage = SelectedGpuIndex is >= 0 && SelectedGpuIndex < usages.Count
+                        ? usages[SelectedGpuIndex]
+                        : _sampling.GetMaxGpuUsage();
                     column.Update(gpuUsage ?? 0,
                         gpuUsage is null ? "—" : Formatting.Percent(gpuUsage.Value));
                     break;
                 case MetricKind.Disk:
-                    column.Update(snapshot.DiskUsage, Formatting.Percent(snapshot.DiskUsage));
+                    double disk = _sampling.GetDiskUsage();
+                    column.Update(disk, Formatting.Percent(disk));
                     break;
                 case MetricKind.Battery:
-                    column.Update((snapshot.BatteryPercent ?? 0) / 100.0,
-                        snapshot.BatteryPercent is null ? "—"
-                            : $"{(snapshot.IsCharging ? "⚡" : string.Empty)}{snapshot.BatteryPercent:0}%");
+                    (float? battery, bool charging) = _sampling.GetBattery();
+                    column.Update((battery ?? 0) / 100.0,
+                        battery is null ? "—"
+                            : $"{(charging ? "⚡" : string.Empty)}{battery:0}%");
                     break;
                 case MetricKind.Network:
-                    double down = snapshot.NetworkDownloadBytesPerSecond;
-                    double up = snapshot.NetworkUploadBytesPerSecond;
+                    (double down, double up) = _sampling.GetNetworkRate();
                     // 圆环取两个方向中较大者，避免只看合计时低估占用。
                     column.Update(
                         Math.Max(down, up) / AppConstants.NetworkFullScale,
@@ -381,7 +435,6 @@ public sealed partial class IslandViewModel : ObservableObject
                     break;
             }
         }
-
     }
 
     private void ApplyTheme()
@@ -409,24 +462,43 @@ public sealed partial class IslandViewModel : ObservableObject
             _sampling.Interval = TimeSpan.FromSeconds(RefreshSeconds);
         }
 
-        if (FullscreenHide != _config.FullscreenHide)
-        {
-            FullscreenHide = _config.FullscreenHide;
-            _fullscreen.IsEnabled = FullscreenHide;
-        }
-
         if (_isTopmost != _config.Topmost)
         {
             IsTopmost = _config.Topmost;
+        }
+
+        IReadOnlySet<MetricKind> enabled = ReadUsableMetrics();
+        bool changed = enabled.Count != _enabledMetrics.Count
+            || _enabledMetrics.Any(kind => !enabled.Contains(kind));
+        if (changed)
+        {
+            _enabledMetrics = enabled;
+            // SetEnabledMetrics 会在列集合变化时重启采样时钟，让各列从同一拍开始。
+            _sampling.SetEnabledMetrics(enabled);
+            BuildColumns();
+            ApplyTheme();
+            UpdateScale();
+            ApplyValues();
+            MetricFlagsRevision++;
+            _log.Info($"监控列调整为 {Columns.Count} 个，采样时钟已重启");
         }
     }
 
     private void UpdateScale()
     {
-        double width = AppConstants.StripWidth(HasBattery);
-        _scale.Refresh(width);
+        // 缩放基准固定按满列计算：轮换图裁剪与整体比例不随列数变化。
+        double referenceWidth = AppConstants.StripWidth(HasBattery);
+        _scale.Refresh(referenceWidth);
         Fit = _scale.Fit;
-        BaseWidth = width;
+
+        // 实际窗口宽度随当前显示的列数增减。
+        double width = AppConstants.StripWidth(Columns.Count, HasBattery);
+        if (Math.Abs(BaseWidth - width) > 0.5)
+        {
+            BaseWidth = width;
+            _log.Info($"监控列 {Columns.Count} 个，灵动岛宽度调整为 {width:0.#}");
+        }
+
         BaseHeight = AppConstants.StripHeight + AppConstants.MorphGrow + AppConstants.MorphWindowPad;
     }
 

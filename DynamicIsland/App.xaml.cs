@@ -4,7 +4,9 @@ using System.IO;
 using System.Security.Principal;
 using System.Threading;
 using System.Windows;
+using System.Windows.Threading;
 using System.Windows.Interop;
+using DynamicIsland.Models;
 using DynamicIsland.Native;
 using DynamicIsland.Services;
 using DynamicIsland.Services.Interfaces;
@@ -67,14 +69,14 @@ public partial class App : Application
         ShutdownMode = ShutdownMode.OnExplicitShutdown;
 
         ServiceCollection services = new();
-        // PhotoService / FullscreenDetector 的定时器必须绑定 UI 线程 Dispatcher。
+        // PhotoService 的定时器必须绑定 UI 线程 Dispatcher。
         services.AddSingleton(Dispatcher);
         services.AddSingleton<IConfigService, ConfigService>();
+        services.AddSingleton<ILogService, LogService>();
         services.AddSingleton<IScaleService, DpiScaleService>();
         services.AddSingleton<IThemeService, ThemeService>();
         services.AddSingleton<ISamplingService, SamplingService>();
         services.AddSingleton<IDeviceInfoService, DeviceInfoService>();
-        services.AddSingleton<IFullscreenDetector>(_ => new FullscreenDetector(Dispatcher));
         services.AddSingleton<IAutoStartService, AutoStartService>();
         services.AddSingleton<IPhotoService, PhotoService>();
         services.AddSingleton<IErrorReportService, ErrorReportService>();
@@ -86,8 +88,10 @@ public partial class App : Application
 
         _services = services.BuildServiceProvider();
         IErrorReportService error = _services.GetRequiredService<IErrorReportService>();
+        ILogService log = _services.GetRequiredService<ILogService>();
         error.RegisterViewer(ShowReport);
-        RegisterExceptionHooks(error);
+        RegisterExceptionHooks(error, log);
+        log.Info($"灵动岛启动，版本 {AppConstants.ProgramVersion}，日志目录：{log.LogDirectory}");
 
         _viewModel = _services.GetRequiredService<IslandViewModel>();
         _viewModel.OpenSettingsRequested += OpenSettings;
@@ -105,7 +109,6 @@ public partial class App : Application
             () => _viewModel.PhotoOn);
 
         _services.GetRequiredService<IAutoStartService>().MigrateLegacyVbs();
-        _services.GetRequiredService<IFullscreenDetector>().Start();
         _services.GetRequiredService<ISamplingService>().Start();
         _islandWindow.Show();
     }
@@ -113,12 +116,12 @@ public partial class App : Application
     protected override void OnExit(ExitEventArgs e)
     {
         _isExiting = true;
+        _services?.GetRequiredService<ILogService>().Info("灵动岛退出");
         StopActivationListener();
 
         if (_services is not null)
         {
             _services.GetRequiredService<ISamplingService>().Stop();
-            _services.GetRequiredService<IFullscreenDetector>().Stop();
             _services.GetRequiredService<ITrayService>().Dispose();
             _services.GetRequiredService<ISamplingService>().Dispose();
         }
@@ -356,12 +359,6 @@ public partial class App : Application
             return;
         }
 
-        if (_viewModel.HiddenForFullscreen)
-        {
-            // 全屏隐藏中：保持隐藏，不打断前台应用，退出全屏后自动恢复。
-            return;
-        }
-
         if (!_islandWindow.IsVisible || _viewModel.Collapsed)
         {
             _viewModel.RestoreFromTrayCommand.Execute(null);
@@ -405,19 +402,22 @@ public partial class App : Application
         _singleInstanceMutex = null;
     }
 
-    private void RegisterExceptionHooks(IErrorReportService error)
+    private void RegisterExceptionHooks(IErrorReportService error, ILogService log)
     {
         AppDomain.CurrentDomain.UnhandledException += (_, args) =>
         {
             if (args.ExceptionObject is Exception exception)
             {
                 error.Record("应用域", exception);
+                log.Error("应用域未处理异常", exception);
             }
         };
 
         DispatcherUnhandledException += (_, args) =>
         {
             args.Handled = true;
+            error.Record("界面线程", args.Exception);
+            log.Error("界面线程未处理异常", args.Exception);
             error.Show(args.Exception);
         };
     }
@@ -438,6 +438,7 @@ public partial class App : Application
             return;
         }
 
+        _services.GetRequiredService<ILogService>().Info("打开设置面板");
         SettingsViewModel viewModel = _services.GetRequiredService<SettingsViewModel>();
         SettingsWindow window = new(viewModel) { Owner = _islandWindow };
         _settingsWindow = window;
