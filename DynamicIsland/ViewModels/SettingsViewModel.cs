@@ -68,12 +68,8 @@ public sealed partial class SettingsViewModel : ObservableObject
             case nameof(IslandViewModel.AutoStart):
                 OnPropertyChanged(nameof(AutoStart));
                 break;
-            case nameof(IslandViewModel.FullscreenHide):
-                OnPropertyChanged(nameof(FullscreenHide));
-                break;
             case nameof(IslandViewModel.IsTopmost):
                 OnPropertyChanged(nameof(IsTopmost));
-                OnPropertyChanged(nameof(CanFullscreenHide));
                 break;
             case nameof(IslandViewModel.MetricFlagsRevision):
                 foreach (MetricToggleViewModel option in MetricOptions)
@@ -182,21 +178,10 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
     }
 
-    public bool CanFullscreenHide => _island.CanFullscreenHide;
-
-    public bool FullscreenHide
-    {
-        get => _island.FullscreenHide;
-        set
-        {
-            if (CanFullscreenHide && value != _island.FullscreenHide)
-            {
-                ToggleFullscreenHideCommand.Execute(null);
-            }
-        }
-    }
-
-    /// <summary>控制主胶囊窗口的 Topmost 状态，直接同步到共享 VM。</summary>
+    /// <summary>
+    /// 控制主胶囊窗口的 Topmost 状态，直接同步到共享 VM。
+    /// 默认关闭；需要全屏应用自动盖住胶囊时保持关闭即可。
+    /// </summary>
     public bool IsTopmost
     {
         get => _island.IsTopmost;
@@ -208,7 +193,6 @@ public sealed partial class SettingsViewModel : ObservableObject
     public ICommand SetPhotoIntervalCommand => _island.SetPhotoIntervalCommand;
     public ICommand TogglePhotoModeCommand => _island.TogglePhotoModeCommand;
     public ICommand ToggleAutoStartCommand => _island.ToggleAutoStartCommand;
-    public ICommand ToggleFullscreenHideCommand => _island.ToggleFullscreenHideCommand;
     public ICommand UploadPhotosCommand => _island.UploadPhotosCommand;
     public ICommand CollapseToTrayCommand => _island.CollapseToTrayCommand;
     public ICommand ExitCommand => _island.ExitCommand;

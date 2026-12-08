@@ -76,11 +76,10 @@
             <StackPanel Grid.Row="6" Margin="0,12,0,0">
                 <CheckBox Content="开机自启动" IsChecked="{Binding AutoStart}"
                           Foreground="{Binding Palette.Text}" />
-                <CheckBox Content="全屏时自动隐藏" IsChecked="{Binding FullscreenHide}"
-                          IsEnabled="{Binding CanFullscreenHide}"
-                          Margin="0,6,0,0" Foreground="{Binding Palette.Text}" />
                 <CheckBox Content="置顶灵动岛" IsChecked="{Binding IsTopmost}"
                           Margin="0,6,0,0" Foreground="{Binding Palette.Text}" />
+                <TextBlock Text="关闭后全屏应用会盖住灵动岛"
+                           FontSize="10" Foreground="{Binding Palette.Muted}" Margin="0,3,0,0" />
             </StackPanel>
 
             <StackPanel Grid.Row="7" Margin="0,14,0,0">

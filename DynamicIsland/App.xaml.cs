@@ -69,7 +69,7 @@ public partial class App : Application
         ShutdownMode = ShutdownMode.OnExplicitShutdown;
 
         ServiceCollection services = new();
-        // PhotoService / FullscreenDetector 的定时器必须绑定 UI 线程 Dispatcher。
+        // PhotoService 的定时器必须绑定 UI 线程 Dispatcher。
         services.AddSingleton(Dispatcher);
         services.AddSingleton<IConfigService, ConfigService>();
         services.AddSingleton<ILogService, LogService>();
@@ -77,8 +77,6 @@ public partial class App : Application
         services.AddSingleton<IThemeService, ThemeService>();
         services.AddSingleton<ISamplingService, SamplingService>();
         services.AddSingleton<IDeviceInfoService, DeviceInfoService>();
-        services.AddSingleton<IFullscreenDetector>(sp =>
-            new FullscreenDetector(sp.GetRequiredService<Dispatcher>(), sp.GetRequiredService<ILogService>()));
         services.AddSingleton<IAutoStartService, AutoStartService>();
         services.AddSingleton<IPhotoService, PhotoService>();
         services.AddSingleton<IErrorReportService, ErrorReportService>();
@@ -111,7 +109,6 @@ public partial class App : Application
             () => _viewModel.PhotoOn);
 
         _services.GetRequiredService<IAutoStartService>().MigrateLegacyVbs();
-        _services.GetRequiredService<IFullscreenDetector>().Start();
         _services.GetRequiredService<ISamplingService>().Start();
         _islandWindow.Show();
     }
@@ -125,7 +122,6 @@ public partial class App : Application
         if (_services is not null)
         {
             _services.GetRequiredService<ISamplingService>().Stop();
-            _services.GetRequiredService<IFullscreenDetector>().Stop();
             _services.GetRequiredService<ITrayService>().Dispose();
             _services.GetRequiredService<ISamplingService>().Dispose();
         }
@@ -360,12 +356,6 @@ public partial class App : Application
     {
         if (_isExiting || _islandWindow is null || _viewModel is null)
         {
-            return;
-        }
-
-        if (_viewModel.HiddenForFullscreen)
-        {
-            // 全屏隐藏中：保持隐藏，不打断前台应用，退出全屏后自动恢复。
             return;
         }
 

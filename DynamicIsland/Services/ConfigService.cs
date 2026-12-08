@@ -41,6 +41,23 @@ public sealed class ConfigService : IConfigService
         // 配置随程序放在安装目录，避免用户目录策略/权限差异；目录不可写时主程序会先提权。
         ConfigPath = Path.Combine(AppContext.BaseDirectory, AppConstants.ConfigFile);
         _root = Load();
+        RemoveLegacyKeys();
+    }
+
+    /// <summary>
+    /// 已下线功能残留在 config.json 里的键，启动时直接删掉，避免无用配置越积越多。
+    /// 「全屏时自动隐藏」已移除，全屏遮挡改由关闭「置顶灵动岛」实现。
+    /// </summary>
+    private void RemoveLegacyKeys()
+    {
+        const string legacyKey = "fullscreen_hide";
+        if (!_root.ContainsKey(legacyKey))
+        {
+            return;
+        }
+
+        _root.Remove(legacyKey);
+        Save();
     }
 
     public event EventHandler? Changed;
@@ -76,9 +93,8 @@ public sealed class ConfigService : IConfigService
         }
     }
 
-    public bool FullscreenHide => ReadBool("fullscreen_hide") ?? false;
-
-    public bool Topmost => ReadBool("topmost") ?? true;
+    // 默认不置顶：关闭置顶后全屏应用会自然盖住灵动岛，无需额外的全屏隐藏逻辑。
+    public bool Topmost => ReadBool("topmost") ?? false;
 
     public IReadOnlySet<MetricKind> EnabledMetrics
     {
@@ -155,17 +171,6 @@ public sealed class ConfigService : IConfigService
         }
 
         _root["refresh_interval"] = value;
-        SaveAndNotify();
-    }
-
-    public void SetFullscreenHide(bool enabled)
-    {
-        if (FullscreenHide == enabled)
-        {
-            return;
-        }
-
-        _root["fullscreen_hide"] = enabled;
         SaveAndNotify();
     }
 
@@ -250,7 +255,7 @@ public sealed class ConfigService : IConfigService
             ? result
             : null;
 
-    private void SaveAndNotify()
+    private void Save()
     {
         try
         {
@@ -282,7 +287,11 @@ public sealed class ConfigService : IConfigService
         {
             // 配置写失败不影响主程序运行。
         }
+    }
 
+    private void SaveAndNotify()
+    {
+        Save();
         Changed?.Invoke(this, EventArgs.Empty);
     }
 }

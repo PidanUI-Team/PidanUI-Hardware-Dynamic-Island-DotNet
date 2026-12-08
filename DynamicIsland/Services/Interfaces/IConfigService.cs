@@ -9,7 +9,6 @@ public interface IConfigService
     bool Photos { get; }
     int PhotoInterval { get; }
     int RefreshInterval { get; }
-    bool FullscreenHide { get; }
     bool Topmost { get; }
     string ConfigPath { get; }
 
@@ -22,7 +21,6 @@ public interface IConfigService
     void SetPhotos(bool enabled);
     void SetPhotoInterval(int seconds);
     void SetRefreshInterval(int seconds);
-    void SetFullscreenHide(bool enabled);
     void SetTopmost(bool enabled);
     void SetMetricEnabled(MetricKind kind, bool enabled);
 }

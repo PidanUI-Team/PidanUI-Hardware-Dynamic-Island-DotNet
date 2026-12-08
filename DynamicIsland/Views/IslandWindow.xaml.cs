@@ -4,24 +4,21 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using DynamicIsland.Models;
 using DynamicIsland.Native;
-using DynamicIsland.Services.Interfaces;
 using DynamicIsland.ViewModels;
 
 namespace DynamicIsland.Views;
 
-/// <summary>主胶囊：透明置顶、矢量绘制、可拖动与右键菜单。</summary>
+/// <summary>主胶囊：透明、按配置置顶、矢量绘制、可拖动与右键菜单。</summary>
 public partial class IslandWindow : Window
 {
     private readonly IslandViewModel _viewModel;
-    private readonly IFullscreenDetector _fullscreen;
     private nint _handle;
     private bool _positioned;
     private double _lastWidth;
 
-    public IslandWindow(IslandViewModel viewModel, IFullscreenDetector fullscreen)
+    public IslandWindow(IslandViewModel viewModel)
     {
         _viewModel = viewModel;
-        _fullscreen = fullscreen;
         InitializeComponent();
         DataContext = viewModel;
 
@@ -38,16 +35,8 @@ public partial class IslandWindow : Window
         _viewModel.ResetPositionRequested += ResetPosition;
 
         // 第二实例激活透明窗口时会触发 Activated，此时才真正恢复托盘折叠状态。
-        // 全屏隐藏期间即使被激活也要立刻退回隐藏外观，避免盖在全屏窗口上。
         Activated += (_, _) =>
         {
-            if (_viewModel.HiddenForFullscreen)
-            {
-                SetCollapsedAppearance(true);
-                Dispatcher.InvokeAsync(() => WindowApi.ApplyFullscreenZOrder(_handle, true, false));
-                return;
-            }
-
             if (_viewModel.Collapsed)
             {
                 _viewModel.RestoreFromTrayCommand.Execute(null);
@@ -80,7 +69,6 @@ public partial class IslandWindow : Window
     private void OnSourceInitialized(object? sender, EventArgs e)
     {
         _handle = new WindowInteropHelper(this).Handle;
-        _fullscreen.OwnerHandle = _handle;
     }
 
     /// <summary>
@@ -109,14 +97,6 @@ public partial class IslandWindow : Window
         if (e.PropertyName is nameof(IslandViewModel.Fit) or nameof(IslandViewModel.BaseWidth))
         {
             Dispatcher.InvokeAsync(ApplyGeometry);
-        }
-        else if (e.PropertyName is nameof(IslandViewModel.HiddenForFullscreen))
-        {
-            // 全屏隐藏复用托盘折叠的外观（全透明 + 忽略命中），保留 HWND 供第二实例激活。
-            SetCollapsedAppearance(_viewModel.HiddenForFullscreen || _viewModel.Collapsed);
-            // Topmost 绑定和 Z 序都源自这次属性变更，延后一拍确保置底不被绑定覆盖。
-            Dispatcher.InvokeAsync(() =>
-                WindowApi.ApplyFullscreenZOrder(_handle, _viewModel.HiddenForFullscreen, _viewModel.IsTopmost));
         }
     }
 
@@ -290,14 +270,13 @@ public partial class IslandWindow : Window
         autoStart.Command = _viewModel.ToggleAutoStartCommand;
         menu.Items.Add(autoStart);
 
-        MenuItem fullscreenHide = new() { Header = "全屏时自动隐藏" };
-        fullscreenHide.SetBinding(MenuItem.IsCheckedProperty,
-            new System.Windows.Data.Binding(nameof(IslandViewModel.FullscreenHide))
+        // 关闭置顶后灵动岛不再压在 Z 序顶部，全屏应用会自然盖住它。
+        MenuItem topmost = new() { Header = "置顶灵动岛" };
+        topmost.SetBinding(MenuItem.IsCheckedProperty,
+            new System.Windows.Data.Binding(nameof(IslandViewModel.IsTopmost))
             { Mode = System.Windows.Data.BindingMode.TwoWay });
-        fullscreenHide.SetBinding(MenuItem.IsEnabledProperty,
-            new System.Windows.Data.Binding(nameof(IslandViewModel.CanFullscreenHide)));
-        fullscreenHide.Command = _viewModel.ToggleFullscreenHideCommand;
-        menu.Items.Add(fullscreenHide);
+        topmost.Command = _viewModel.ToggleTopmostCommand;
+        menu.Items.Add(topmost);
 
         MenuItem photoRotate = new() { Header = "图片轮换", IsCheckable = true };
         photoRotate.SetBinding(MenuItem.IsCheckedProperty,
