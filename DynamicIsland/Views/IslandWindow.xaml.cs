@@ -328,7 +328,11 @@ public partial class IslandWindow : Window
         menu.Items.Add(nextPhoto);
         menu.Items.Add(Menu("问题反馈 / 生成报告", _viewModel.OpenReportCommand));
 #if DEBUG
-        menu.Items.Add(Menu("手动抛出测试异常（调试）", _viewModel.ThrowNewExceptionCommand));
+        // 调试项统一收进折叠菜单，避免误触；整段只在 DEBUG 构建里编译，Release 产物中不存在。
+        MenuItem debugMenu = new() { Header = "调试功能" };
+        debugMenu.Items.Add(Menu("手动抛出测试异常（调试）", _viewModel.ThrowNewExceptionCommand));
+        debugMenu.Items.Add(Menu("触发不可恢复异常（调试）", _viewModel.ThrowFatalExceptionCommand));
+        menu.Items.Add(debugMenu);
 #endif
         menu.Items.Add(new Separator());
         menu.Items.Add(Menu("收起为托盘图标", _viewModel.CollapseToTrayCommand));
