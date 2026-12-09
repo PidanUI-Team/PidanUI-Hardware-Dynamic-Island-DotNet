@@ -450,6 +450,14 @@ public sealed partial class IslandViewModel : ObservableObject
     {
         PhotoOn = _photo.Enabled;
         PanelImage = PhotoOn ? _photo.CurrentImage : null;
+
+        // 图片被删空、读取失败或用户取消上传时轮换会自己关掉；此时必须解除深色锁定，
+        // 否则界面会一直停在锁定主题、主题菜单也永久不可用。
+        if (!PhotoOn && _theme.IsLocked)
+        {
+            _theme.RestoreUserTheme();
+            _log.Info("轮换图不可用，已恢复用户主题");
+        }
     }
 
     private void OnConfigChanged()
