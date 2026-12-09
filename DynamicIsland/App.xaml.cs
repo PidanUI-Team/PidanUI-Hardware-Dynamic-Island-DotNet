@@ -34,6 +34,12 @@ public partial class App : Application
     private Task? _activationListenerTask;
     private bool _isExiting;
 
+    // 错误弹窗节流：同一处代码反复抛异常时，避免无休止弹出报告窗口抢焦点。
+    private const int MaxErrorPopups = 5;
+    private static readonly TimeSpan ErrorPopupCooldown = TimeSpan.FromSeconds(3);
+    private DateTime _lastErrorPopupAt = DateTime.MinValue;
+    private int _errorPopupCount;
+
     private IServiceProvider? _services;
     private IslandViewModel? _viewModel;
     private IslandWindow? _islandWindow;
@@ -93,6 +99,10 @@ public partial class App : Application
         RegisterExceptionHooks(error, log);
         log.Info($"灵动岛启动，版本 {AppConstants.ProgramVersion}，日志目录：{log.LogDirectory}");
 
+        // 自启动脚本迁移必须在创建 IslandViewModel 之前完成：
+        // VM 构造时就会读 AutoStart 状态，迁移晚了界面会显示迁移前的旧值。
+        _services.GetRequiredService<IAutoStartService>().MigrateLegacyVbs();
+
         _viewModel = _services.GetRequiredService<IslandViewModel>();
         _viewModel.OpenSettingsRequested += OpenSettings;
         _viewModel.UploadRequested += OpenUploadDialog;
@@ -108,7 +118,6 @@ public partial class App : Application
             () => Dispatcher.Invoke(ExitApplication),
             () => _viewModel.PhotoOn);
 
-        _services.GetRequiredService<IAutoStartService>().MigrateLegacyVbs();
         _services.GetRequiredService<ISamplingService>().Start();
         _islandWindow.Show();
     }
@@ -415,12 +424,39 @@ public partial class App : Application
 
         DispatcherUnhandledException += (_, args) =>
         {
-            args.Handled = true;
-            error.Record("界面线程", args.Exception);
             log.Error("界面线程未处理异常", args.Exception);
+            error.Record("界面线程", args.Exception);
+
+            // 内存耗尽、栈溢出、访问违例这类异常无法安全恢复，交给系统终止进程，
+            // 吞掉只会让程序在未知状态下继续运行并二次崩溃。
+            if (IsFatal(args.Exception))
+            {
+                args.Handled = false;
+                return;
+            }
+
+            args.Handled = true;
+
+            // 同一处代码在 UI 事件里反复抛异常时，弹窗必须节流，否则会不断抢焦点。
+            if (_errorPopupCount >= MaxErrorPopups || DateTime.UtcNow - _lastErrorPopupAt < ErrorPopupCooldown)
+            {
+                return;
+            }
+
+            _lastErrorPopupAt = DateTime.UtcNow;
+            _errorPopupCount++;
             error.Show(args.Exception);
         };
     }
+
+    /// <summary>无法安全恢复的异常，不参与"吞掉并继续"的处理策略。</summary>
+    private static bool IsFatal(Exception exception) => exception is
+        OutOfMemoryException
+        or AccessViolationException
+        or InsufficientExecutionStackException
+        or StackOverflowException
+        or System.Runtime.InteropServices.SEHException
+        or BadImageFormatException;
 
     // ==== 设置面板 ====
     // 模态窗口只保留一个实例；重复入口（托盘/齿轮）置前，不嵌套 ShowDialog。
@@ -505,24 +541,50 @@ public partial class App : Application
             return;
         }
 
-        Microsoft.Win32.OpenFileDialog dialog = new()
+        // async void 里的异常会直接变成未处理异常弹窗，这里必须自己兜住：
+        // 选图对话框被杀软/资源管理器占用、图片路径失效都可能抛。
+        try
         {
-            Multiselect = true,
-            Filter = "图片|*.png;*.jpg;*.jpeg;*.bmp;*.webp;*.gif",
-            Title = "选择轮换图",
-        };
+            Microsoft.Win32.OpenFileDialog dialog = new()
+            {
+                Multiselect = true,
+                Filter = "图片|*.png;*.jpg;*.jpeg;*.bmp;*.webp;*.gif",
+                Title = "选择轮换图",
+            };
 
-        if (dialog.ShowDialog() != true)
+            if (dialog.ShowDialog() != true)
+            {
+                return;
+            }
+
+            IPhotoService photo = _services.GetRequiredService<IPhotoService>();
+            int saved = await photo.UploadAsync(dialog.FileNames);
+            if (saved > 0 && !photo.Enabled)
+            {
+                _viewModel.TogglePhotoModeCommand.Execute(true);
+            }
+
+            if (saved == 0)
+            {
+                _services.GetRequiredService<ILogService>().Info("所选图片全部导入失败");
+            }
+        }
+        catch (Exception ex)
+        {
+            RecordBackgroundFailure(ex);
+        }
+    }
+
+    /// <summary>后台入口（托盘菜单、按钮回调）的统一异常兜底：记日志、进历史，不打断界面。</summary>
+    private void RecordBackgroundFailure(Exception exception)
+    {
+        if (_services is null)
         {
             return;
         }
 
-        IPhotoService photo = _services.GetRequiredService<IPhotoService>();
-        int saved = await photo.UploadAsync(dialog.FileNames);
-        if (saved > 0 && !photo.Enabled)
-        {
-            _viewModel.TogglePhotoModeCommand.Execute(true);
-        }
+        _services.GetRequiredService<ILogService>().Error("图片上传失败", exception);
+        _services.GetRequiredService<IErrorReportService>().Record("图片上传", exception);
     }
 
     private void ExitApplication()

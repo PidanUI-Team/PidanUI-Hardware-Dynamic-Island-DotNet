@@ -28,13 +28,9 @@ public sealed class ErrorReportService(IDeviceInfoService deviceInfo) : IErrorRe
         }
     }
 
+    /// <summary>生成报告文本。不写历史：记录由调用方负责，避免同一异常被记两次。</summary>
     public string BuildReport(Exception? current = null)
     {
-        if (current is not null)
-        {
-            Record("未处理异常", current);
-        }
-
         StringBuilder sb = new();
         sb.AppendLine("PidanUI 硬件监控灵动岛错误报告");
         sb.AppendLine($"版本：{AppConstants.ProgramVersion}");
@@ -65,6 +61,7 @@ public sealed class ErrorReportService(IDeviceInfoService deviceInfo) : IErrorRe
         return sb.ToString();
     }
 
+    /// <summary>生成并展示报告；异常本身需要留档时由调用方先调用 Record。</summary>
     public void Show(Exception? exception = null)
     {
         string text = BuildReport(exception);

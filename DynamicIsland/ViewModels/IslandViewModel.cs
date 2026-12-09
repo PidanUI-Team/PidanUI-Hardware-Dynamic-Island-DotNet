@@ -347,12 +347,22 @@ public sealed partial class IslandViewModel : ObservableObject
         // 事件只作为刷新信号；数值从采样服务的单指标入口读取。
         _ = _ui.InvokeAsync(() =>
         {
-            lock (_sampleGate)
+            try
             {
-                _applyScheduled = false;
+                ApplyValues();
             }
-
-            ApplyValues();
+            catch (Exception ex)
+            {
+                // 刷新失败不能把 _applyScheduled 留在 true，否则后续所有采样都被吞掉、界面永久停更。
+                _log.Error("刷新监控数值失败", ex);
+            }
+            finally
+            {
+                lock (_sampleGate)
+                {
+                    _applyScheduled = false;
+                }
+            }
         });
     }
 
