@@ -141,7 +141,8 @@ public sealed class ConfigService : IConfigService
 
     public void SetPhotos(bool enabled)
     {
-        if ((ReadBool("photos") ?? true) == enabled)
+        // 默认值与 Photos 属性保持一致（缺省为 false），否则首次开启时会误判为"无变化"而不落盘。
+        if (Photos == enabled)
         {
             return;
         }

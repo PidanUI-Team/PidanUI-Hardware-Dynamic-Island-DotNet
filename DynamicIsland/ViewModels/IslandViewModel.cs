@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Windows;
 using System.Windows.Media;
 using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -127,7 +128,6 @@ public sealed partial class IslandViewModel : ObservableObject
     [ObservableProperty] private int metricFlagsRevision;
     [ObservableProperty] private double fit = 1;
     [ObservableProperty] private double baseWidth = 500;
-    [ObservableProperty] private double baseHeight = 54;
 
     /// <summary>
     /// 主窗置顶状态，直接持久化，不写注册表。
@@ -304,6 +304,30 @@ public sealed partial class IslandViewModel : ObservableObject
 #if DEBUG // DEBUG 发布专用：手动抛出异常
     [RelayCommand]
     private void ThrowNewException() => throw new Exception("这是一个测试异常，用来测试异常堆栈信息是否能正常生成。");
+
+    /// <summary>
+    /// 模拟"无法安全恢复"的异常，用来验证致命异常不会被吞掉。
+    /// 抛的是托管侧新建的实例，不会真的申请内存，因此触发后进程只是走正常的崩溃退出流程。
+    /// 需要二次确认，避免误点直接终止程序。
+    /// </summary>
+    [RelayCommand]
+    private void ThrowFatalException()
+    {
+        MessageBoxResult confirm = MessageBox.Show(
+            "将抛出一个 OutOfMemoryException（不会真的耗尽内存），程序会按“不可恢复异常”的流程立即退出。\n\n确定要触发吗？",
+            "调试：触发不可恢复异常",
+            MessageBoxButton.OKCancel,
+            MessageBoxImage.Warning,
+            MessageBoxResult.Cancel);
+
+        if (confirm != MessageBoxResult.OK)
+        {
+            return;
+        }
+
+        _log.Info("调试：手动触发不可恢复异常");
+        throw new OutOfMemoryException("调试：模拟不可恢复异常，用于验证致命异常不被吞掉");
+    }
 #endif
 
     [RelayCommand]
@@ -347,12 +371,22 @@ public sealed partial class IslandViewModel : ObservableObject
         // 事件只作为刷新信号；数值从采样服务的单指标入口读取。
         _ = _ui.InvokeAsync(() =>
         {
-            lock (_sampleGate)
+            try
             {
-                _applyScheduled = false;
+                ApplyValues();
             }
-
-            ApplyValues();
+            catch (Exception ex)
+            {
+                // 刷新失败不能把 _applyScheduled 留在 true，否则后续所有采样都被吞掉、界面永久停更。
+                _log.Error("刷新监控数值失败", ex);
+            }
+            finally
+            {
+                lock (_sampleGate)
+                {
+                    _applyScheduled = false;
+                }
+            }
         });
     }
 
@@ -396,17 +430,19 @@ public sealed partial class IslandViewModel : ObservableObject
             _log.Info($"电池硬件状态变化，监控列 {Columns.Count} 个，已重启采样时钟");
         }
 
+        // 一次刷新共用一块栈缓冲：格式化不再为每一列、每一拍分配字符串。
+        Span<char> text = stackalloc char[32];
         foreach (MetricColumnViewModel column in Columns)
         {
             switch (column.Kind)
             {
                 case MetricKind.Cpu:
                     double cpu = _sampling.GetCpuUsage();
-                    column.Update(cpu, Formatting.Percent(cpu));
+                    column.Update(cpu, Formatting.Percent(cpu, text));
                     break;
                 case MetricKind.Memory:
                     double memory = _sampling.GetMemoryUsage();
-                    column.Update(memory, Formatting.Percent(memory));
+                    column.Update(memory, Formatting.Percent(memory, text));
                     break;
                 case MetricKind.Gpu:
                     IReadOnlyList<double?> usages = _sampling.GetGpuUsages();
@@ -414,24 +450,22 @@ public sealed partial class IslandViewModel : ObservableObject
                         ? usages[SelectedGpuIndex]
                         : _sampling.GetMaxGpuUsage();
                     column.Update(gpuUsage ?? 0,
-                        gpuUsage is null ? "—" : Formatting.Percent(gpuUsage.Value));
+                        gpuUsage is null ? "—" : Formatting.Percent(gpuUsage.Value, text));
                     break;
                 case MetricKind.Disk:
                     double disk = _sampling.GetDiskUsage();
-                    column.Update(disk, Formatting.Percent(disk));
+                    column.Update(disk, Formatting.Percent(disk, text));
                     break;
                 case MetricKind.Battery:
                     (float? battery, bool charging) = _sampling.GetBattery();
-                    column.Update((battery ?? 0) / 100.0,
-                        battery is null ? "—"
-                            : $"{(charging ? "⚡" : string.Empty)}{battery:0}%");
+                    column.Update((battery ?? 0) / 100.0, Formatting.Battery(battery, charging, text));
                     break;
                 case MetricKind.Network:
                     (double down, double up) = _sampling.GetNetworkRate();
                     // 圆环取两个方向中较大者，避免只看合计时低估占用。
                     column.Update(
                         Math.Max(down, up) / AppConstants.NetworkFullScale,
-                        $"↓{Formatting.Speed(down)} ↑{Formatting.Speed(up)}");
+                        Formatting.Network(down, up, text));
                     break;
             }
         }
@@ -450,6 +484,14 @@ public sealed partial class IslandViewModel : ObservableObject
     {
         PhotoOn = _photo.Enabled;
         PanelImage = PhotoOn ? _photo.CurrentImage : null;
+
+        // 图片被删空、读取失败或用户取消上传时轮换会自己关掉；此时必须解除深色锁定，
+        // 否则界面会一直停在锁定主题、主题菜单也永久不可用。
+        if (!PhotoOn && _theme.IsLocked)
+        {
+            _theme.RestoreUserTheme();
+            _log.Info("轮换图不可用，已恢复用户主题");
+        }
     }
 
     private void OnConfigChanged()
@@ -498,8 +540,6 @@ public sealed partial class IslandViewModel : ObservableObject
             BaseWidth = width;
             _log.Info($"监控列 {Columns.Count} 个，灵动岛宽度调整为 {width:0.#}");
         }
-
-        BaseHeight = AppConstants.StripHeight + AppConstants.MorphGrow + AppConstants.MorphWindowPad;
     }
 
     public void Dispose()

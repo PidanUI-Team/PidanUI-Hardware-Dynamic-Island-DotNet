@@ -1,6 +1,6 @@
 # PidanUI 硬件监控灵动岛（WPF 版）
 
-由 Python/tkinter 版 `PIDAN-UI-LINDONG-EGGY` 重写而来：.NET 10 + C# 14，双项目解决方案。当前正式版为 v1.1-rc1（程序集版本 `1.1.0.0`，面向用户展示版本见 `AppConstants.cs`）。
+由 Python/tkinter 版 `PIDAN-UI-LINDONG-EGGY` 重写而来：.NET 10 + C# 14，双项目解决方案。当前发布候选为 v1.1-rc2（程序集版本 `1.1.0.1`，面向用户展示版本见 `AppConstants.cs`；采样模块 `MonitorModule` 为 `1.0.1.0`）。
 
 ## 项目结构
 
@@ -34,13 +34,14 @@ dotnet publish DynamicIsland/DynamicIsland.csproj -c Release -r win-x64 --self-c
 - 「置顶灵动岛」默认关闭；关闭状态下全屏应用（游戏 / 视频）会自然盖住胶囊，无需单独的全屏自动隐藏开关。旧版本残留的 `fullscreen_hide` 配置项会在启动时自动删除。
 - 「收起为托盘图标」使用系统托盘，不再有原版可拖拽的 mini 悬浮窗；托盘信息（ToolTip）固定显示“PidanUI 硬件监控灵动岛”；轮换图关闭时托盘与胶囊菜单里的“下一张图片”会置灰。
 - 旧 VBS 开机自启会迁移为启动文件夹 `.lnk`，避免双启。
-- 右键菜单「问题反馈 / 生成报告」打开非模态错误报告窗口：汇总版本、系统、CPU/GPU、.NET、程序目录与最近异常，可一键复制。反馈方式三者并存——反馈网站、创建 GitHub Issue、反馈邮箱；邮件通过 `mailto` 自动带上报告正文，收件人与抄送为邮箱列表（集中在 `AppConstants` 维护）。DEBUG 构建额外提供「手动抛出测试异常」菜单项用于验证报告生成。
+- 右键菜单「问题反馈 / 生成报告」打开非模态错误报告窗口：汇总版本、系统、CPU/GPU、.NET、程序目录与最近异常，可一键复制。反馈方式三者并存——反馈网站、创建 GitHub Issue、反馈邮箱；邮件通过 `mailto` 自动带上报告正文，收件人与抄送为邮箱列表（集中在 `AppConstants` 维护）。
+- DEBUG 构建额外提供「调试功能」折叠菜单（Release 产物中不存在，源码由 `#if DEBUG` 排除）：「手动抛出测试异常」用于验证报告生成与堆栈信息；「触发不可恢复异常」抛出一个托管的 `OutOfMemoryException`（不会真的申请内存），并在执行前二次确认，用于验证致命异常不会被全局处理器吞掉——程序会按不可恢复异常流程立即退出。
 
 ## 数据与目录
 
 - 配置：程序目录下的 `config.json`（与可执行文件同目录），持久化 `theme` / `photos` / `photo_interval` / `refresh_interval` / `topmost`（默认 `false`），其他键原样保留；不写注册表。开机自启状态由启动文件夹 `.lnk` 持久化（同样是文件）。
 - 启动时会探测程序目录写权限；不可写且当前不是管理员时，会自动以管理员身份重启一次（用户取消 UAC 则继续以原权限运行）。
-- 轮播图：程序目录旁外部 `carousel/*.png`，按 556:44 居中裁剪并输出 1200px 宽 PNG，不随程序打包。
+- 轮播图：程序目录旁外部 `carousel/*.png`，按灵动岛面板实际宽高比（满列 694×40，约 17.4:1）居中裁剪并等比输出 1200px 宽 PNG，贴图时既不变形也不被二次裁切；不随程序打包。
 - 反馈渠道：反馈网站 https://eggyui.mysxl.cn ；创建 GitHub Issue https://github.com/PidanUI-Team/PidanUI-Hardware-Dynamic-Island-DotNet/issues/new ；反馈邮件（收件人和抄送邮箱列表见 `AppConstants.cs`）。
 
 ## 许可证结构
@@ -66,7 +67,7 @@ dotnet publish DynamicIsland/DynamicIsland.csproj -c Release -r win-x64 --self-c
 
 ## 已知限制
 
-多显示器仅按主屏计算；开启置顶时独占全屏游戏仍可能压过胶囊，关闭置顶则全屏应用会正常遮挡；GPU 利用率按物理适配器逐卡采样（DXGI 枚举顺序），多显卡可切换显示；PDH `GPU Engine` 计数器缺失时 GPU 利用率静默降级为“—”，不会读取温度或调用厂商驱动。
+多显示器仅按主屏计算；开启置顶时独占全屏游戏仍可能压过胶囊，关闭置顶则全屏应用会正常遮挡；GPU 利用率按物理适配器逐卡采样（DXGI 枚举顺序），多显卡可切换显示；PDH `GPU Engine` 计数器缺失时 GPU 利用率静默降级为“—”，不会读取温度或调用厂商驱动；网速排除回环、虚拟、隧道与未连接网卡，只统计 IPv4，因此 VPN / WSL / 容器网卡不会污染读数。
 
 ## 版权与免责声明
 

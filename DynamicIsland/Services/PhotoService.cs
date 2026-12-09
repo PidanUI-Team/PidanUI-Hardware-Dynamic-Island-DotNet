@@ -31,6 +31,7 @@ public sealed class PhotoService(IConfigService config, Dispatcher dispatcher) :
 
     public void Scan()
     {
+        bool wasEnabled = Enabled;
         try
         {
             Directory.CreateDirectory(PhotoDirectory);
@@ -55,6 +56,12 @@ public sealed class PhotoService(IConfigService config, Dispatcher dispatcher) :
         }
 
         DecodeCurrent();
+
+        // 图片被删空或被读空时要主动通知：否则调用方仍以为在轮换，主题锁定也不会解除。
+        if (wasEnabled && !Enabled)
+        {
+            Changed?.Invoke(this, EventArgs.Empty);
+        }
     }
 
     public void SetEnabled(bool enabled)
@@ -141,7 +148,7 @@ public sealed class PhotoService(IConfigService config, Dispatcher dispatcher) :
     }
 
     // ==== 裁剪 ====
-    // 按满列比例裁剪；输出固定 1200px 宽，保持同一张底图的读数对比度。
+    // 按面板实际宽高比裁剪并等比缩放：面板贴图时既不拉伸也不被 UniformToFill 二次裁切。
     private static void CropAndSave(string source, string target)
     {
         BitmapImage bitmap = new();
@@ -151,7 +158,7 @@ public sealed class PhotoService(IConfigService config, Dispatcher dispatcher) :
         bitmap.EndInit();
         bitmap.Freeze();
 
-        double ratio = AppConstants.PhotoCropWidth / AppConstants.StripHeight;
+        double ratio = AppConstants.PhotoPanelAspect;
         double sourceRatio = (double)bitmap.PixelWidth / bitmap.PixelHeight;
         int cropWidth;
         int cropHeight;
@@ -166,11 +173,17 @@ public sealed class PhotoService(IConfigService config, Dispatcher dispatcher) :
             cropHeight = (int)Math.Round(cropWidth / ratio);
         }
 
+        cropWidth = Math.Max(1, cropWidth);
+        cropHeight = Math.Max(1, cropHeight);
         int x = Math.Max(0, (bitmap.PixelWidth - cropWidth) / 2);
         int y = Math.Max(0, (bitmap.PixelHeight - cropHeight) / 2);
         CroppedBitmap cropped = new(bitmap, new Int32Rect(x, y, cropWidth, cropHeight));
+
+        // 输出高度由同一比例推导，避免比例常量写死后与实际面板脱节。
+        int outputWidth = (int)Math.Round(AppConstants.PhotoOutputWidth);
+        int outputHeight = Math.Max(1, (int)Math.Round(outputWidth / ratio));
         TransformedBitmap scaled = new(cropped, new ScaleTransform(
-            1200.0 / cropWidth, 95.0 / cropHeight));
+            (double)outputWidth / cropWidth, (double)outputHeight / cropHeight));
 
         PngBitmapEncoder encoder = new();
         encoder.Frames.Add(BitmapFrame.Create(scaled));
@@ -194,13 +207,19 @@ public sealed class PhotoService(IConfigService config, Dispatcher dispatcher) :
         _ = Task.Run(async () =>
         {
             ImageSource? image = TryLoadFrozen(path);
-            if (generation != Volatile.Read(ref _decodeGeneration))
-            {
-                return;
-            }
 
-            _currentImage = image;
-            await dispatcher.InvokeAsync(() => Changed?.Invoke(this, EventArgs.Empty));
+            // 代次校验与赋值都回到 UI 线程：既避免 _currentImage 跨线程写，
+            // 也保证慢图解码完成时若已切到下一张就直接丢弃，不会覆盖当前图。
+            await dispatcher.InvokeAsync(() =>
+            {
+                if (generation != _decodeGeneration)
+                {
+                    return;
+                }
+
+                _currentImage = image;
+                Changed?.Invoke(this, EventArgs.Empty);
+            });
         });
     }
 

@@ -12,7 +12,7 @@
     <AssemblyName>PidanUI_DynamicIsland</AssemblyName>
     <ApplicationIcon>Resources\island.ico</ApplicationIcon>
 	<AssemblyTitle>PidanUI 硬件监控灵动岛</AssemblyTitle>
-	<AssemblyVersion>1.1.0.0</AssemblyVersion>
+	<AssemblyVersion>1.1.0.1</AssemblyVersion>
 	<Company>PidanUI Team</Company>
 	<Copyright>2026 PidanUI Team</Copyright>
   </PropertyGroup>
