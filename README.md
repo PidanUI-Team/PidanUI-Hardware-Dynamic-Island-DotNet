@@ -1,6 +1,6 @@
 # PidanUI 硬件监控灵动岛（WPF 版）
 
-由 Python/tkinter 版 `PIDAN-UI-LINDONG-EGGY` 重写而来：.NET 10 + C# 14，双项目解决方案。当前正式版为 v1.1-rc1（程序集版本 `1.1.0.0`，面向用户展示版本见 `AppConstants.cs`）。
+由 Python/tkinter 版 `PIDAN-UI-LINDONG-EGGY` 重写而来：.NET 10 + C# 14，双项目解决方案。当前发布候选为 v1.1-rc2（程序集版本 `1.1.0.1`，面向用户展示版本见 `AppConstants.cs`；采样模块 `MonitorModule` 为 `1.0.1.0`）。
 
 ## 项目结构
 
@@ -66,7 +66,7 @@ dotnet publish DynamicIsland/DynamicIsland.csproj -c Release -r win-x64 --self-c
 
 ## 已知限制
 
-多显示器仅按主屏计算；开启置顶时独占全屏游戏仍可能压过胶囊，关闭置顶则全屏应用会正常遮挡；GPU 利用率按物理适配器逐卡采样（DXGI 枚举顺序），多显卡可切换显示；PDH `GPU Engine` 计数器缺失时 GPU 利用率静默降级为“—”，不会读取温度或调用厂商驱动。
+多显示器仅按主屏计算；开启置顶时独占全屏游戏仍可能压过胶囊，关闭置顶则全屏应用会正常遮挡；GPU 利用率按物理适配器逐卡采样（DXGI 枚举顺序），多显卡可切换显示；PDH `GPU Engine` 计数器缺失时 GPU 利用率静默降级为“—”，不会读取温度或调用厂商驱动；网速排除回环、虚拟、隧道与未连接网卡，只统计 IPv4，因此 VPN / WSL / 容器网卡不会污染读数。
 
 ## 版权与免责声明
 
