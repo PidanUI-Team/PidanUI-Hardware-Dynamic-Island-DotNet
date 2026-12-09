@@ -127,7 +127,6 @@ public sealed partial class IslandViewModel : ObservableObject
     [ObservableProperty] private int metricFlagsRevision;
     [ObservableProperty] private double fit = 1;
     [ObservableProperty] private double baseWidth = 500;
-    [ObservableProperty] private double baseHeight = 54;
 
     /// <summary>
     /// 主窗置顶状态，直接持久化，不写注册表。
@@ -516,8 +515,6 @@ public sealed partial class IslandViewModel : ObservableObject
             BaseWidth = width;
             _log.Info($"监控列 {Columns.Count} 个，灵动岛宽度调整为 {width:0.#}");
         }
-
-        BaseHeight = AppConstants.StripHeight + AppConstants.MorphGrow + AppConstants.MorphWindowPad;
     }
 
     public void Dispose()

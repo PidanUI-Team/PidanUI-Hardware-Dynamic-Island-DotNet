@@ -11,7 +11,6 @@ public static class AppConstants
     public const double GearWidth = 34;
     public const double GearDiameter = 22;
     public const double TopOffset = 6;
-    public const double MorphGrow = 7;
     public const double MorphWindowPad = 3;
 
     public const double FitRatio = 0.45;
