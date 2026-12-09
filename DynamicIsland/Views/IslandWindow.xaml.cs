@@ -15,6 +15,11 @@ public partial class IslandWindow : Window
     private nint _handle;
     private bool _positioned;
     private double _lastWidth;
+    // 当前可见高度（DIP）：DPI 变化后要按同一高度重建区域，缓存下来免去重复推算。
+    private double _visibleHeight;
+
+    // 区域宽度的取整余量：右边缘按像素向上取整会多出 1~2 像素的透明硬边。
+    private const double RegionWidthInset = 2;
 
     public IslandWindow(IslandViewModel viewModel)
     {
@@ -105,7 +110,13 @@ public partial class IslandWindow : Window
     {
         _positioned = false;
         ApplyGeometry();
-        UpdateRegion(AppConstants.StripHeight * _viewModel.Fit);
+    }
+
+    /// <summary>显示器 DPI 变化时重建窗口区域：区域按设备像素创建，不重建会沿用旧比例导致边缘被切。</summary>
+    protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+    {
+        base.OnDpiChanged(oldDpi, newDpi);
+        UpdateRegion(_visibleHeight);
     }
 
     private void ApplyGeometry()
@@ -129,7 +140,8 @@ public partial class IslandWindow : Window
             _positioned = true;
         }
 
-        UpdateRegion(AppConstants.StripHeight * fit);
+        _visibleHeight = AppConstants.StripHeight * fit;
+        UpdateRegion(_visibleHeight);
     }
 
     // ==== 轮换图圆角 ====
@@ -152,7 +164,7 @@ public partial class IslandWindow : Window
 
     private void UpdateRegion(double visibleHeight)
     {
-        if (_handle == nint.Zero)
+        if (_handle == nint.Zero || visibleHeight <= 0)
         {
             return;
         }
@@ -160,10 +172,16 @@ public partial class IslandWindow : Window
         try
         {
             double dip = VisualTreeHelper.GetDpi(this).PixelsPerDip;
-            int width = Math.Max(1, (int)Math.Ceiling((Width - 2) * dip));
+            int width = Math.Max(1, (int)Math.Ceiling((Width - RegionWidthInset) * dip));
             int height = Math.Max(1, (int)Math.Ceiling(visibleHeight * dip));
             int radius = height / 2;
             nint region = WindowApi.CreateRoundRectRgn(0, 0, width, height, radius, radius);
+            if (region == nint.Zero)
+            {
+                // 创建失败时 SetWindowRgn 会把 0 当成"取消区域"，白等一次系统调用。
+                return;
+            }
+
             if (WindowApi.SetWindowRgn(_handle, region, true) == 0)
             {
                 // 设置失败时窗口不接管区域句柄，必须手动释放，否则泄漏 GDI 对象。
@@ -279,11 +297,25 @@ public partial class IslandWindow : Window
         menu.Items.Add(topmost);
 
         MenuItem photoRotate = new() { Header = "图片轮换", IsCheckable = true };
-        photoRotate.SetBinding(MenuItem.IsCheckedProperty,
-            new System.Windows.Data.Binding(nameof(IslandViewModel.PhotoOn))
-            { Mode = System.Windows.Data.BindingMode.TwoWay });
-        photoRotate.Click += (_, _) => _viewModel.TogglePhotoModeCommand.Execute(photoRotate.IsChecked);
+
+        // 勾选状态只跟随 VM，不再双向绑定：绑定会绕过命令直接把 PhotoOn 改成目标值，
+        // 命令再读 IsChecked 时已经被绑定期改过一次，容易出现"点了没反应/反着来"。
+        void SyncPhotoCheck() => photoRotate.IsChecked = _viewModel.PhotoOn;
+        _viewModel.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(IslandViewModel.PhotoOn))
+            {
+                SyncPhotoCheck();
+            }
+        };
+        photoRotate.Click += (_, _) =>
+        {
+            // 用当前真实状态取反，菜单项自己的 IsChecked 只是展示。
+            _viewModel.TogglePhotoModeCommand.Execute(!_viewModel.PhotoOn);
+            SyncPhotoCheck();
+        };
         menu.Items.Add(photoRotate);
+        SyncPhotoCheck();
 
         menu.Items.Add(new Separator());
         menu.Items.Add(Menu("重置灵动岛位置", _viewModel.ResetPositionCommand));
