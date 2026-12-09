@@ -406,17 +406,19 @@ public sealed partial class IslandViewModel : ObservableObject
             _log.Info($"电池硬件状态变化，监控列 {Columns.Count} 个，已重启采样时钟");
         }
 
+        // 一次刷新共用一块栈缓冲：格式化不再为每一列、每一拍分配字符串。
+        Span<char> text = stackalloc char[32];
         foreach (MetricColumnViewModel column in Columns)
         {
             switch (column.Kind)
             {
                 case MetricKind.Cpu:
                     double cpu = _sampling.GetCpuUsage();
-                    column.Update(cpu, Formatting.Percent(cpu));
+                    column.Update(cpu, Formatting.Percent(cpu, text));
                     break;
                 case MetricKind.Memory:
                     double memory = _sampling.GetMemoryUsage();
-                    column.Update(memory, Formatting.Percent(memory));
+                    column.Update(memory, Formatting.Percent(memory, text));
                     break;
                 case MetricKind.Gpu:
                     IReadOnlyList<double?> usages = _sampling.GetGpuUsages();
@@ -424,24 +426,22 @@ public sealed partial class IslandViewModel : ObservableObject
                         ? usages[SelectedGpuIndex]
                         : _sampling.GetMaxGpuUsage();
                     column.Update(gpuUsage ?? 0,
-                        gpuUsage is null ? "—" : Formatting.Percent(gpuUsage.Value));
+                        gpuUsage is null ? "—" : Formatting.Percent(gpuUsage.Value, text));
                     break;
                 case MetricKind.Disk:
                     double disk = _sampling.GetDiskUsage();
-                    column.Update(disk, Formatting.Percent(disk));
+                    column.Update(disk, Formatting.Percent(disk, text));
                     break;
                 case MetricKind.Battery:
                     (float? battery, bool charging) = _sampling.GetBattery();
-                    column.Update((battery ?? 0) / 100.0,
-                        battery is null ? "—"
-                            : $"{(charging ? "⚡" : string.Empty)}{battery:0}%");
+                    column.Update((battery ?? 0) / 100.0, Formatting.Battery(battery, charging, text));
                     break;
                 case MetricKind.Network:
                     (double down, double up) = _sampling.GetNetworkRate();
                     // 圆环取两个方向中较大者，避免只看合计时低估占用。
                     column.Update(
                         Math.Max(down, up) / AppConstants.NetworkFullScale,
-                        $"↓{Formatting.Speed(down)} ↑{Formatting.Speed(up)}");
+                        Formatting.Network(down, up, text));
                     break;
             }
         }
