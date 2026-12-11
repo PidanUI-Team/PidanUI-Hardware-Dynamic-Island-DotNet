@@ -213,30 +213,13 @@ public partial class IslandWindow : Window
 
         menu.Items.Add(refreshMenu);
 
-        // 多显卡机型提供逐卡切换显示；单卡（或名称枚举失败）不展示该菜单。
+        // 多显卡机型提供逐卡切换显示；只列采样能正常工作的卡，过滤 DXGI 目录里的同名降级卡。
+        // 有效卡集合在首帧采样后才确定，故在菜单打开时按最新状态重建，而不是构造时固定。
         MenuItem? gpuMenu = null;
-        if (_viewModel.HasMultipleGpus)
+        if (_viewModel.GpuNames.Count > 1)
         {
             gpuMenu = new() { Header = "GPU 显示" };
-            gpuMenu.Items.Add(new MenuItem
-            {
-                Header = "全部（取最大）",
-                IsCheckable = true,
-                Command = _viewModel.SelectGpuCommand,
-                CommandParameter = -1,
-            });
-            IReadOnlyList<string> gpuNames = _viewModel.GpuNames;
-            for (int i = 0; i < gpuNames.Count; i++)
-            {
-                gpuMenu.Items.Add(new MenuItem
-                {
-                    Header = $"GPU {i} · {gpuNames[i]}",
-                    IsCheckable = true,
-                    Command = _viewModel.SelectGpuCommand,
-                    CommandParameter = i,
-                });
-            }
-
+            RefreshGpuMenu(gpuMenu);
             menu.Items.Add(gpuMenu);
         }
 
@@ -265,6 +248,8 @@ public partial class IslandWindow : Window
 
             if (gpuMenu is not null)
             {
+                // 有效卡集合可能在首帧后才确定，每次打开都按最新状态重建。
+                RefreshGpuMenu(gpuMenu);
                 foreach (object child in gpuMenu.Items)
                 {
                     if (child is MenuItem entry && entry.CommandParameter is int index)
@@ -332,6 +317,10 @@ public partial class IslandWindow : Window
         MenuItem debugMenu = new() { Header = "调试功能" };
         debugMenu.Items.Add(Menu("手动抛出测试异常（调试）", _viewModel.ThrowNewExceptionCommand));
         debugMenu.Items.Add(Menu("触发不可恢复异常（调试）", _viewModel.ThrowFatalExceptionCommand));
+        debugMenu.Items.Add(new Separator());
+        // 冻结平时只由"窗口隐藏"和"致命异常"被动触发，这两项用于手动验证定格与恢复。
+        debugMenu.Items.Add(Menu("冻结采样（调试）", _viewModel.FreezeSamplingDebugCommand));
+        debugMenu.Items.Add(Menu("恢复采样（调试）", _viewModel.ResumeSamplingDebugCommand));
         menu.Items.Add(debugMenu);
 #endif
         menu.Items.Add(new Separator());
@@ -348,6 +337,40 @@ public partial class IslandWindow : Window
                 args.Handled = true;
             }
         };
+    }
+
+    /// <summary>
+    /// 重建 GPU 子菜单：首项"全部（取最大）"，其后只列采样有效的卡，
+    /// CommandParameter 用目录索引（与采样数组、配置一致），不用展示序号。
+    /// </summary>
+    private void RefreshGpuMenu(MenuItem gpuMenu)
+    {
+        gpuMenu.Items.Clear();
+        gpuMenu.Items.Add(new MenuItem
+        {
+            Header = "全部（取最大）",
+            IsCheckable = true,
+            Command = _viewModel.SelectGpuCommand,
+            CommandParameter = -1,
+        });
+
+        IReadOnlyList<string> names = _viewModel.GpuNames;
+        IReadOnlyList<int> usable = _viewModel.UsableGpuIndices;
+        bool multi = usable.Count > 1;
+        foreach (int index in usable)
+        {
+            if (index < 0 || index >= names.Count)
+            {
+                continue;
+            }
+            gpuMenu.Items.Add(new MenuItem
+            {
+                Header = multi ? $"GPU {index} · {names[index]}" : names[index],
+                IsCheckable = true,
+                Command = _viewModel.SelectGpuCommand,
+                CommandParameter = index,
+            });
+        }
     }
 
     private static bool IsButtonSource(DependencyObject? source)

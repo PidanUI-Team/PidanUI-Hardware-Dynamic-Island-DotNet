@@ -27,6 +27,7 @@ public sealed partial class IslandViewModel : ObservableObject
     private readonly ITrayService _tray;
     private readonly IDeviceInfoService _deviceInfo;
     private bool _isTopmost;
+    private bool _silentRestart;
     private IReadOnlySet<MetricKind> _enabledMetrics;
     // 后台采样频率快于 UI 消费能力时合并为一次 UI 刷新，避免 InvokeAsync 排队堆积。
     private readonly object _sampleGate = new();
@@ -56,6 +57,10 @@ public sealed partial class IslandViewModel : ObservableObject
         _tray = tray;
         _deviceInfo = deviceInfo;
         _isTopmost = config.Topmost;
+        _silentRestart = config.SilentRestart;
+        // 配置里的索引可能超出当前机器实际 GPU 数（换机 / 手工改配置），越界时回落到"全部取最大"。
+        int storedGpuIndex = config.SelectedGpuIndex;
+        selectedGpuIndex = storedGpuIndex < _deviceInfo.GpuNames.Count ? storedGpuIndex : -1;
         HasBattery = _sampling.GetBattery().Percent.HasValue;
         _enabledMetrics = ReadUsableMetrics();
         _sampling.SetEnabledMetrics(_enabledMetrics);
@@ -92,6 +97,8 @@ public sealed partial class IslandViewModel : ObservableObject
         AutoStart = _autoStart.IsEnabled;
 
         UpdateScale();
+        RefreshUsableGpuIndices();
+        EnsureGpuSelectionUsable();
         ApplyValues();
         _log.Info($"监控初始化完成，显示 {Columns.Count} 列，启用项：{string.Join(",", _enabledMetrics)}");
     }
@@ -151,6 +158,25 @@ public sealed partial class IslandViewModel : ObservableObject
     [RelayCommand]
     private void ToggleTopmost() => IsTopmost = !IsTopmost;
 
+    /// <summary>
+    /// 遇到无法恢复的错误时是否跳过询问、直接重启。默认关闭：
+    /// 静默重启会吞掉"出了什么问题"的信号，只在用户主动勾选后才用。
+    /// </summary>
+    public bool SilentRestart
+    {
+        get => _silentRestart;
+        set
+        {
+            if (!SetProperty(ref _silentRestart, value))
+            {
+                return;
+            }
+
+            _config.SetSilentRestart(value);
+            _log.Info($"出错时静默重启已{(value ? "开启" : "关闭")}");
+        }
+    }
+
     /// <summary>监控项是否参与采集与显示。</summary>
     public bool IsMetricEnabled(MetricKind kind) => _enabledMetrics.Contains(kind);
 
@@ -189,16 +215,78 @@ public sealed partial class IslandViewModel : ObservableObject
     /// <summary>当前显示占用率的 GPU 索引；-1 表示自动取全部卡中最大值（默认口径）。</summary>
     [ObservableProperty] private int selectedGpuIndex = -1;
 
-    /// <summary>硬件适配器名称列表，顺序与采样快照的 GpuUsages 索引一致。</summary>
+    /// <summary>硬件适配器名称列表（完整目录），顺序与采样快照的 GpuUsages 索引一致。</summary>
     public IReadOnlyList<string> GpuNames => _deviceInfo.GpuNames;
 
-    public bool HasMultipleGpus => _deviceInfo.GpuNames.Count > 1;
+    /// <summary>
+    /// 可展示的 GPU 目录索引，供下拉/菜单使用。
+    /// 只在同一名字的卡之间用采样结果去重：同名组里仅保留曾给出有效读数的那块，过滤降级的同名卡；
+    /// 名字唯一的卡一律保留，因为"暂时没有引擎实例"不等于降级（空闲的正常卡也会这样）。
+    /// 索引保持目录原值，SelectedGpuIndex 仍可直接用。
+    /// </summary>
+    public IReadOnlyList<int> UsableGpuIndices { get; private set; } = [];
+
+    public bool HasMultipleGpus => UsableGpuIndices.Count > 1;
+
+    /// <summary>
+    /// 按"同名分组 + 采样有效性"刷新可展示列表：
+    /// - 名字唯一的卡始终保留，避免把空闲的正常卡误判为降级；
+    /// - 同名组只留曾采到有效值的卡；整组都还没数据时先全留，等采样稳定再收敛。
+    /// 集合不变时跳过，省掉每拍刷 UI 的通知。
+    /// </summary>
+    private void RefreshUsableGpuIndices()
+    {
+        IReadOnlyList<string> names = _deviceInfo.GpuNames;
+        HashSet<int> active = _sampling.ActiveGpuIndices.ToHashSet();
+        var usable = new List<int>(names.Count);
+
+        var groups = names.Select((name, index) => (Name: name, Index: index))
+            .GroupBy(item => item.Name, StringComparer.OrdinalIgnoreCase);
+        foreach (var group in groups)
+        {
+            int[] members = group.Select(item => item.Index).ToArray();
+            if (members.Length == 1)
+            {
+                usable.Add(members[0]);
+                continue;
+            }
+
+            int[] activeMembers = members.Where(active.Contains).ToArray();
+            usable.AddRange(activeMembers.Length > 0 ? activeMembers : members);
+        }
+
+        usable.Sort();
+        if (usable.Count == UsableGpuIndices.Count
+            && usable.Zip(UsableGpuIndices).All(pair => pair.First == pair.Second))
+        {
+            return;
+        }
+
+        UsableGpuIndices = usable;
+        OnPropertyChanged(nameof(UsableGpuIndices));
+        OnPropertyChanged(nameof(HasMultipleGpus));
+    }
+
+    /// <summary>
+    /// 选中的卡被过滤掉（只可能是同名组里那块降级的卡）时回退到"全部取最大"并写回配置，
+    /// 免得界面一直停在一块永远读不到数的卡上。名字唯一的卡不会进入这里的回退分支。
+    /// </summary>
+    private void EnsureGpuSelectionUsable()
+    {
+        if (SelectedGpuIndex >= 0 && !UsableGpuIndices.Contains(SelectedGpuIndex))
+        {
+            SelectedGpuIndex = -1;
+            _config.SetSelectedGpuIndex(-1);
+            _log.Info("所选 GPU 无有效采样数据，已回退为全部取最大");
+        }
+    }
 
     /// <summary>切换显示某块 GPU 的占用率；单卡机器不展示切换入口。</summary>
     [RelayCommand]
     private void SelectGpu(int index)
     {
         SelectedGpuIndex = index;
+        _config.SetSelectedGpuIndex(index);
         _log.Info($"切换 GPU 显示：{(index < 0 ? "全部（取最大）" : $"GPU {index}")}");
         try
         {
@@ -306,15 +394,15 @@ public sealed partial class IslandViewModel : ObservableObject
     private void ThrowNewException() => throw new Exception("这是一个测试异常，用来测试异常堆栈信息是否能正常生成。");
 
     /// <summary>
-    /// 模拟"无法安全恢复"的异常，用来验证致命异常不会被吞掉。
-    /// 抛的是托管侧新建的实例，不会真的申请内存，因此触发后进程只是走正常的崩溃退出流程。
-    /// 需要二次确认，避免误点直接终止程序。
+    /// 模拟"无法安全恢复"的异常，用来验证致命异常的处理流程。
+    /// 抛的是托管侧新建的实例，不会真的申请内存，因此触发不会拖垮系统。
+    /// 需要二次确认，避免误点直接把程序重启或退出。
     /// </summary>
     [RelayCommand]
     private void ThrowFatalException()
     {
         MessageBoxResult confirm = MessageBox.Show(
-            "将抛出一个 OutOfMemoryException（不会真的耗尽内存），程序会按“不可恢复异常”的流程立即退出。\n\n确定要触发吗？",
+            "将抛出一个 OutOfMemoryException（不会真的耗尽内存）。\n\n程序会冻结监控模块、定格当前读数，然后询问是否重启（若已开启“出错时静默重启”则直接重启）。\n\n确定要触发吗？",
             "调试：触发不可恢复异常",
             MessageBoxButton.OKCancel,
             MessageBoxImage.Warning,
@@ -328,6 +416,14 @@ public sealed partial class IslandViewModel : ObservableObject
         _log.Info("调试：手动触发不可恢复异常");
         throw new OutOfMemoryException("调试：模拟不可恢复异常，用于验证致命异常不被吞掉");
     }
+
+    /// <summary>调试用：模拟"窗口隐藏"触发的冻结，验证界面定格与恢复。</summary>
+    [RelayCommand]
+    private void FreezeSamplingDebug() => FreezeSampling("调试菜单手动触发");
+
+    /// <summary>调试用：解冻，验证恢复后不会出现跨越冻结时长的尖峰。</summary>
+    [RelayCommand]
+    private void ResumeSamplingDebug() => ResumeSampling("调试菜单手动触发");
 #endif
 
     [RelayCommand]
@@ -335,6 +431,8 @@ public sealed partial class IslandViewModel : ObservableObject
     {
         Collapsed = true;
         HideRequested?.Invoke();
+        // 窗口看不见时没人看数值，继续采样只是白烧 CPU；冻结比 Stop/Start 便宜，且读数会定格。
+        FreezeSampling("灵动岛收起为托盘图标");
         _tray.Show();
         _log.Info("灵动岛已收起为托盘图标");
     }
@@ -344,8 +442,39 @@ public sealed partial class IslandViewModel : ObservableObject
     {
         Collapsed = false;
         _tray.Hide();
+        ResumeSampling("灵动岛从托盘恢复");
         _log.Info("灵动岛已从托盘恢复");
         ShowRequested?.Invoke();
+    }
+
+    /// <summary>
+    /// 冻结采样。已释放时静默跳过：致命异常路径会先析构采样服务，
+    /// 之后再走到托盘相关命令属于正常收尾，不该因此再抛异常。
+    /// </summary>
+    private void FreezeSampling(string reason)
+    {
+        try
+        {
+            _sampling.Freeze();
+            _log.Info($"采样已冻结（{reason}）");
+        }
+        catch (ObjectDisposedException)
+        {
+            _log.Info($"采样服务已释放，跳过冻结（{reason}）");
+        }
+    }
+
+    private void ResumeSampling(string reason)
+    {
+        try
+        {
+            _sampling.Resume();
+            _log.Info($"采样已恢复（{reason}）");
+        }
+        catch (ObjectDisposedException)
+        {
+            _log.Info($"采样服务已释放，跳过恢复（{reason}）");
+        }
     }
 
     [RelayCommand]
@@ -418,6 +547,10 @@ public sealed partial class IslandViewModel : ObservableObject
     /// <summary>按列读取各自的最新值，不再从合并快照统一取数。</summary>
     private void ApplyValues()
     {
+        // 采样侧可能新识别出有效 GPU：刷新展示列表并纠正停在降级卡上的选择。
+        RefreshUsableGpuIndices();
+        EnsureGpuSelectionUsable();
+
         // 电池热插拔：硬件能力变化时重建列并重算宽度。
         bool hasBattery = _sampling.GetBattery().Percent.HasValue;
         if (hasBattery != HasBattery)
@@ -507,6 +640,19 @@ public sealed partial class IslandViewModel : ObservableObject
         if (_isTopmost != _config.Topmost)
         {
             IsTopmost = _config.Topmost;
+        }
+
+        if (_silentRestart != _config.SilentRestart)
+        {
+            SilentRestart = _config.SilentRestart;
+        }
+
+        int configuredGpu = _config.SelectedGpuIndex;
+        if (SelectedGpuIndex != configuredGpu
+            && configuredGpu < _deviceInfo.GpuNames.Count)
+        {
+            SelectedGpuIndex = configuredGpu;
+            ApplyValues();
         }
 
         IReadOnlySet<MetricKind> enabled = ReadUsableMetrics();

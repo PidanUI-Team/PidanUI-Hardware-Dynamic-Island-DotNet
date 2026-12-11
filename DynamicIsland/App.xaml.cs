@@ -40,6 +40,9 @@ public partial class App : Application
     private DateTime _lastErrorPopupAt = DateTime.MinValue;
     private int _errorPopupCount;
 
+    private bool _isHandlingFatal;
+    private bool _samplingReleased;
+    private bool _restarting;
     private IServiceProvider? _services;
     private IslandViewModel? _viewModel;
     private IslandWindow? _islandWindow;
@@ -130,14 +133,29 @@ public partial class App : Application
 
         if (_services is not null)
         {
-            _services.GetRequiredService<ISamplingService>().Stop();
+            // 致命异常路径已经析构过采样服务，这里再碰一次会在退出时二次抛 ObjectDisposedException。
+            if (!_samplingReleased)
+            {
+                _services.GetRequiredService<ISamplingService>().Stop();
+            }
+
             _services.GetRequiredService<ITrayService>().Dispose();
-            _services.GetRequiredService<ISamplingService>().Dispose();
+
+            if (!_samplingReleased)
+            {
+                _services.GetRequiredService<ISamplingService>().Dispose();
+            }
         }
 
         _viewModel?.Dispose();
         (_services as IDisposable)?.Dispose();
-        DeleteOwnerPid();
+
+        // 重启时新进程已经写好 PID 文件，老进程删掉会把新实例的 PID 抹成空文件。
+        if (!_restarting)
+        {
+            DeleteOwnerPid();
+        }
+
         ReleaseSingleInstanceMutex();
         base.OnExit(e);
     }
@@ -427,11 +445,12 @@ public partial class App : Application
             log.Error("界面线程未处理异常", args.Exception);
             error.Record("界面线程", args.Exception);
 
-            // 内存耗尽、栈溢出、访问违例这类异常无法安全恢复，交给系统终止进程，
-            // 吞掉只会让程序在未知状态下继续运行并二次崩溃。
+            // 内存耗尽、栈溢出、访问违例这类异常无法安全恢复：既不能吞掉继续跑，
+            // 也不该让进程直接消失。改为冻结监控、定格读数，再交给用户决定是否重启。
             if (IsFatal(args.Exception))
             {
-                args.Handled = false;
+                args.Handled = true;
+                HandleFatalException(args.Exception, log);
                 return;
             }
 
@@ -457,6 +476,154 @@ public partial class App : Application
         or StackOverflowException
         or System.Runtime.InteropServices.SEHException
         or BadImageFormatException;
+
+    /// <summary>
+    /// 致命异常的唯一出口：先把界面定格，再问用户要不要重启。
+    /// 这里的任何一步都可能再次抛异常，所以整体包在 try 里，失败即退出进程。
+    /// </summary>
+    private void HandleFatalException(Exception exception, ILogService log)
+    {
+        // 处理过程中再次触发（例如弹窗本身失败）：不再尝试任何 UI 操作，直接退出。
+        if (_isHandlingFatal)
+        {
+            log.Error("处理致命异常过程中再次抛出致命异常，直接退出", exception);
+            _restarting = false;
+            Shutdown();
+            return;
+        }
+
+        _isHandlingFatal = true;
+        log.Error("遇到无法安全恢复的异常，冻结监控模块", exception);
+
+        // 退出过程中再抛致命异常：弹窗只会卡住关闭流程，直接收尾。
+        if (_isExiting)
+        {
+            ReleaseSamplingUnderFatal(log);
+            _restarting = false;
+            Shutdown();
+            return;
+        }
+
+        try
+        {
+            // 顺序不能换：先冻结并析构采样服务，再恢复窗口。
+            // 反过来的话 RestoreFromTray 会把冻结解除，界面会先闪一帧新数值。
+            ReleaseSamplingUnderFatal(log);
+            RestoreWindowForFatalError();
+
+            if (_services?.GetRequiredService<IConfigService>().SilentRestart == true)
+            {
+                log.Info("已启用静默重启，直接重启程序");
+                RestartApplication(log);
+                return;
+            }
+
+            if (AskRestartAfterFatal() == MessageBoxResult.Yes)
+            {
+                RestartApplication(log);
+                return;
+            }
+
+            // 用户关掉提示或选择退出：不再让程序带着未知状态继续跑。
+            log.Info("用户选择退出程序");
+            ExitApplication();
+        }
+        catch (Exception handlerFailure)
+        {
+            log.Error("致命异常处理本身失败，直接退出", handlerFailure);
+            _restarting = false;
+            Shutdown();
+        }
+    }
+
+    /// <summary>冻结采样并析构服务：读数定格在最后一帧，后台循环与 PDH 句柄一并释放。</summary>
+    private void ReleaseSamplingUnderFatal(ILogService log)
+    {
+        if (_services is null || _samplingReleased)
+        {
+            return;
+        }
+
+        _samplingReleased = true;
+        try
+        {
+            ISamplingService sampling = _services.GetRequiredService<ISamplingService>();
+            sampling.Freeze();
+            sampling.Dispose();
+        }
+        catch (Exception ex)
+        {
+            // 监控模块本来就可能是崩溃源头，释放失败也不能挡住后面的重启/退出流程。
+            log.Error("致命异常：释放监控模块失败", ex);
+        }
+    }
+
+    /// <summary>把灵动岛从托盘状态拉回屏幕，让用户看到定格的读数。</summary>
+    private void RestoreWindowForFatalError()
+    {
+        if (_viewModel is null)
+        {
+            return;
+        }
+
+        Dispatcher.Invoke(() =>
+        {
+            if (_viewModel.Collapsed)
+            {
+                _viewModel.RestoreFromTrayCommand.Execute(null);
+            }
+        });
+    }
+
+    private MessageBoxResult AskRestartAfterFatal()
+    {
+        const string message =
+            "程序遇到了无法安全恢复的错误，监控模块已冻结，界面读数停留在最后一帧。\n\n" +
+            "继续运行可能导致数据错乱或再次崩溃。是否立即重启程序？\n\n" +
+            "是：重启程序\n否（或关闭本提示）：退出程序";
+
+        // 有 owner 时弹窗会跟随灵动岛居中；窗口尚未创建则退回无 owner 重载。
+        return _islandWindow is { IsLoaded: true }
+            ? MessageBox.Show(_islandWindow, message, "需要重启", MessageBoxButton.YesNo, MessageBoxImage.Error, MessageBoxResult.Yes)
+            : MessageBox.Show(message, "需要重启", MessageBoxButton.YesNo, MessageBoxImage.Error, MessageBoxResult.Yes);
+    }
+
+    /// <summary>重启自身：必须先放开互斥体，否则新进程会判定"已有实例"而自行退出。</summary>
+    private void RestartApplication(ILogService log)
+    {
+        string? executable = Environment.ProcessPath;
+        if (string.IsNullOrEmpty(executable))
+        {
+            log.Error("重启失败：无法获取可执行文件路径", new InvalidOperationException("Environment.ProcessPath 为空"));
+            ExitApplication();
+            return;
+        }
+
+        // 置位后 OnExit 不再删除 PID 文件，避免抹掉新进程写下的记录。
+        _restarting = true;
+        ReleaseSingleInstanceMutex();
+        StopActivationListener();
+
+        try
+        {
+            Process.Start(new ProcessStartInfo(executable)
+            {
+                UseShellExecute = true,
+                WorkingDirectory = AppContext.BaseDirectory,
+            });
+        }
+        catch (Exception ex)
+        {
+            log.Error("重启失败，改为退出程序", ex);
+            _restarting = false;
+            MessageBox.Show($"自动重启失败：{ex.Message}\n\n程序将退出，请手动启动。", "重启失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+            ExitApplication();
+            return;
+        }
+
+        log.Info("已启动新实例，旧进程退出");
+        Shutdown();
+    }
 
     // ==== 设置面板 ====
     // 模态窗口只保留一个实例；重复入口（托盘/齿轮）置前，不嵌套 ShowDialog。

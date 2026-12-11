@@ -39,7 +39,7 @@ public static class AppConstants
     public const double NetworkFullScale = 10 * 1024 * 1024;
 
     /// <summary>面向用户展示的程序版本，与 AssemblyInfo 中的二进制版本分开维护。</summary>
-    public const string ProgramVersion = "1.1-rc2";
+    public const string ProgramVersion = "1.1";
 
     public const string FeedbackUrl = "https://eggyui.mysxl.cn";
     public const string FeedbackIssueUrl = "https://github.com/PidanUI-Team/PidanUI-Hardware-Dynamic-Island-DotNet/issues/new";
