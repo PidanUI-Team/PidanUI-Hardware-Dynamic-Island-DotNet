@@ -27,6 +27,7 @@ public sealed partial class IslandViewModel : ObservableObject
     private readonly ITrayService _tray;
     private readonly IDeviceInfoService _deviceInfo;
     private bool _isTopmost;
+    private bool _silentRestart;
     private IReadOnlySet<MetricKind> _enabledMetrics;
     // 后台采样频率快于 UI 消费能力时合并为一次 UI 刷新，避免 InvokeAsync 排队堆积。
     private readonly object _sampleGate = new();
@@ -56,6 +57,7 @@ public sealed partial class IslandViewModel : ObservableObject
         _tray = tray;
         _deviceInfo = deviceInfo;
         _isTopmost = config.Topmost;
+        _silentRestart = config.SilentRestart;
         HasBattery = _sampling.GetBattery().Percent.HasValue;
         _enabledMetrics = ReadUsableMetrics();
         _sampling.SetEnabledMetrics(_enabledMetrics);
@@ -150,6 +152,25 @@ public sealed partial class IslandViewModel : ObservableObject
 
     [RelayCommand]
     private void ToggleTopmost() => IsTopmost = !IsTopmost;
+
+    /// <summary>
+    /// 遇到无法恢复的错误时是否跳过询问、直接重启。默认关闭：
+    /// 静默重启会吞掉"出了什么问题"的信号，只在用户主动勾选后才用。
+    /// </summary>
+    public bool SilentRestart
+    {
+        get => _silentRestart;
+        set
+        {
+            if (!SetProperty(ref _silentRestart, value))
+            {
+                return;
+            }
+
+            _config.SetSilentRestart(value);
+            _log.Info($"出错时静默重启已{(value ? "开启" : "关闭")}");
+        }
+    }
 
     /// <summary>监控项是否参与采集与显示。</summary>
     public bool IsMetricEnabled(MetricKind kind) => _enabledMetrics.Contains(kind);
@@ -548,6 +569,11 @@ public sealed partial class IslandViewModel : ObservableObject
         if (_isTopmost != _config.Topmost)
         {
             IsTopmost = _config.Topmost;
+        }
+
+        if (_silentRestart != _config.SilentRestart)
+        {
+            SilentRestart = _config.SilentRestart;
         }
 
         IReadOnlySet<MetricKind> enabled = ReadUsableMetrics();

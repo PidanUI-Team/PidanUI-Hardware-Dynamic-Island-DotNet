@@ -13,7 +13,7 @@
     </Window.InputBindings>
 
     <Border Padding="8">
-        <Grid Width="300" Height="680">
+        <Grid Width="300" Height="726">
             <Grid.RowDefinitions>
                 <RowDefinition Height="36" />
                 <RowDefinition Height="Auto" />
@@ -79,6 +79,10 @@
                 <CheckBox Content="置顶灵动岛" IsChecked="{Binding IsTopmost}"
                           Margin="0,6,0,0" Foreground="{Binding Palette.Text}" />
                 <TextBlock Text="关闭后全屏应用会盖住灵动岛"
+                           FontSize="10" Foreground="{Binding Palette.Muted}" Margin="0,3,0,0" />
+                <CheckBox Content="出错时静默重启" IsChecked="{Binding SilentRestart}"
+                          Margin="0,6,0,0" Foreground="{Binding Palette.Text}" />
+                <TextBlock Text="遇到无法恢复的错误时不询问，直接重启"
                            FontSize="10" Foreground="{Binding Palette.Muted}" Margin="0,3,0,0" />
             </StackPanel>
 

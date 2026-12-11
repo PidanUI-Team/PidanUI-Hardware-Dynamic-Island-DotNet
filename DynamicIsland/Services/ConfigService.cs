@@ -96,6 +96,9 @@ public sealed class ConfigService : IConfigService
     // 默认不置顶：关闭置顶后全屏应用会自然盖住灵动岛，无需额外的全屏隐藏逻辑。
     public bool Topmost => ReadBool("topmost") ?? false;
 
+    // 默认询问用户：静默重启会吞掉"出了什么问题"的信号，只在用户明确选择后才用。
+    public bool SilentRestart => ReadBool("silent_restart") ?? false;
+
     public IReadOnlySet<MetricKind> EnabledMetrics
     {
         get
@@ -183,6 +186,17 @@ public sealed class ConfigService : IConfigService
         }
 
         _root["topmost"] = enabled;
+        SaveAndNotify();
+    }
+
+    public void SetSilentRestart(bool enabled)
+    {
+        if (SilentRestart == enabled)
+        {
+            return;
+        }
+
+        _root["silent_restart"] = enabled;
         SaveAndNotify();
     }
 

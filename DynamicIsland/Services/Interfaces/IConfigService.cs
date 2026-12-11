@@ -10,6 +10,9 @@ public interface IConfigService
     int PhotoInterval { get; }
     int RefreshInterval { get; }
     bool Topmost { get; }
+
+    /// <summary>遇到无法恢复的错误时是否直接重启，不再询问用户；默认关闭。</summary>
+    bool SilentRestart { get; }
     string ConfigPath { get; }
 
     /// <summary>当前启用的监控项集合；未配置项默认启用。</summary>
@@ -22,5 +25,6 @@ public interface IConfigService
     void SetPhotoInterval(int seconds);
     void SetRefreshInterval(int seconds);
     void SetTopmost(bool enabled);
+    void SetSilentRestart(bool enabled);
     void SetMetricEnabled(MetricKind kind, bool enabled);
 }

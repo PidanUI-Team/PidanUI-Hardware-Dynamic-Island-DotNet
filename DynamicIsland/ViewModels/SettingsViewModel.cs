@@ -71,6 +71,9 @@ public sealed partial class SettingsViewModel : ObservableObject
             case nameof(IslandViewModel.IsTopmost):
                 OnPropertyChanged(nameof(IsTopmost));
                 break;
+            case nameof(IslandViewModel.SilentRestart):
+                OnPropertyChanged(nameof(SilentRestart));
+                break;
             case nameof(IslandViewModel.MetricFlagsRevision):
                 foreach (MetricToggleViewModel option in MetricOptions)
                 {
@@ -186,6 +189,13 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         get => _island.IsTopmost;
         set => _island.IsTopmost = value;
+    }
+
+    /// <summary>出错时跳过询问直接重启；关闭时由用户决定重启还是退出。</summary>
+    public bool SilentRestart
+    {
+        get => _island.SilentRestart;
+        set => _island.SilentRestart = value;
     }
 
     public ICommand SetThemeCommand => _island.SetThemeCommand;
