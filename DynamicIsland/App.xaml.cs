@@ -495,6 +495,15 @@ public partial class App : Application
         _isHandlingFatal = true;
         log.Error("遇到无法安全恢复的异常，冻结监控模块", exception);
 
+        // 退出过程中再抛致命异常：弹窗只会卡住关闭流程，直接收尾。
+        if (_isExiting)
+        {
+            ReleaseSamplingUnderFatal(log);
+            _restarting = false;
+            Shutdown();
+            return;
+        }
+
         try
         {
             // 顺序不能换：先冻结并析构采样服务，再恢复窗口。
