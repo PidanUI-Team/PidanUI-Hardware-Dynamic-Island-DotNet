@@ -41,18 +41,18 @@
                                             BorderBrush="Transparent" BorderThickness="0,0,0,2">
                                         <ContentPresenter x:Name="HeaderPresenter" ContentSource="Header"
                                                           HorizontalAlignment="Center" VerticalAlignment="Center"
-                                                          TextElement.Foreground="{Binding Palette.Muted, RelativeSource={RelativeSource AncestorType=Window}}" />
+                                                          TextElement.Foreground="{Binding DataContext.Palette.Muted, RelativeSource={RelativeSource AncestorType=Window}}" />
                                     </Border>
                                     <ControlTemplate.Triggers>
                                         <Trigger Property="IsSelected" Value="True">
                                             <Setter TargetName="Bd" Property="BorderBrush"
-                                                    Value="{Binding Palette.ActiveBg, RelativeSource={RelativeSource AncestorType=Window}}" />
+                                                    Value="{Binding DataContext.Palette.ActiveBg, RelativeSource={RelativeSource AncestorType=Window}}" />
                                             <Setter TargetName="HeaderPresenter" Property="TextElement.Foreground"
-                                                    Value="{Binding Palette.Text, RelativeSource={RelativeSource AncestorType=Window}}" />
+                                                    Value="{Binding DataContext.Palette.Text, RelativeSource={RelativeSource AncestorType=Window}}" />
                                         </Trigger>
                                         <Trigger Property="IsMouseOver" Value="True">
                                             <Setter TargetName="Bd" Property="Background"
-                                                    Value="{Binding Palette.ItemBg, RelativeSource={RelativeSource AncestorType=Window}}" />
+                                                    Value="{Binding DataContext.Palette.ItemBg, RelativeSource={RelativeSource AncestorType=Window}}" />
                                         </Trigger>
                                     </ControlTemplate.Triggers>
                                 </ControlTemplate>
