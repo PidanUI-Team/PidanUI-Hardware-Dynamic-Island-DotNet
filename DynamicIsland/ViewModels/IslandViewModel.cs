@@ -97,6 +97,8 @@ public sealed partial class IslandViewModel : ObservableObject
         AutoStart = _autoStart.IsEnabled;
 
         UpdateScale();
+        RefreshUsableGpuIndices();
+        EnsureGpuSelectionUsable();
         ApplyValues();
         _log.Info($"监控初始化完成，显示 {Columns.Count} 列，启用项：{string.Join(",", _enabledMetrics)}");
     }
@@ -213,10 +215,51 @@ public sealed partial class IslandViewModel : ObservableObject
     /// <summary>当前显示占用率的 GPU 索引；-1 表示自动取全部卡中最大值（默认口径）。</summary>
     [ObservableProperty] private int selectedGpuIndex = -1;
 
-    /// <summary>硬件适配器名称列表，顺序与采样快照的 GpuUsages 索引一致。</summary>
+    /// <summary>硬件适配器名称列表（完整目录），顺序与采样快照的 GpuUsages 索引一致。</summary>
     public IReadOnlyList<string> GpuNames => _deviceInfo.GpuNames;
 
-    public bool HasMultipleGpus => _deviceInfo.GpuNames.Count > 1;
+    /// <summary>
+    /// 实际能正常采样的 GPU 目录索引，供下拉/菜单展示。
+    /// 采样侧已识别出的有效卡优先；计数器尚未就绪（空集合）时回退为全部索引，
+    /// 避免首帧没有任何 GPU 选项。索引保持目录原值，SelectedGpuIndex 仍可直接用。
+    /// </summary>
+    public IReadOnlyList<int> UsableGpuIndices { get; private set; } = [];
+
+    public bool HasMultipleGpus => UsableGpuIndices.Count > 1;
+
+    /// <summary>按采样侧的有效索引刷新可用卡列表；集合不变时跳过，避免无谓通知。</summary>
+    private void RefreshUsableGpuIndices()
+    {
+        IReadOnlyList<int> active = _sampling.ActiveGpuIndices;
+        IReadOnlyList<int> usable = active.Count > 0
+            ? active
+            : Enumerable.Range(0, _deviceInfo.GpuNames.Count).ToArray();
+
+        // 逐项比较，内容一致就不替换，省掉每拍刷 UI 的通知。
+        if (usable.Count == UsableGpuIndices.Count
+            && usable.Zip(UsableGpuIndices).All(pair => pair.First == pair.Second))
+        {
+            return;
+        }
+
+        UsableGpuIndices = usable;
+        OnPropertyChanged(nameof(UsableGpuIndices));
+        OnPropertyChanged(nameof(HasMultipleGpus));
+    }
+
+    /// <summary>
+    /// 若当前选中的 GPU 不在可用列表（曾选了降级卡），回退到"全部取最大"并写回配置，
+    /// 免得界面一直停在一块永远读不到数的卡上。
+    /// </summary>
+    private void EnsureGpuSelectionUsable()
+    {
+        if (SelectedGpuIndex >= 0 && !UsableGpuIndices.Contains(SelectedGpuIndex))
+        {
+            SelectedGpuIndex = -1;
+            _config.SetSelectedGpuIndex(-1);
+            _log.Info("所选 GPU 无有效采样数据，已回退为全部取最大");
+        }
+    }
 
     /// <summary>切换显示某块 GPU 的占用率；单卡机器不展示切换入口。</summary>
     [RelayCommand]
@@ -484,6 +527,10 @@ public sealed partial class IslandViewModel : ObservableObject
     /// <summary>按列读取各自的最新值，不再从合并快照统一取数。</summary>
     private void ApplyValues()
     {
+        // 采样侧可能新识别出有效 GPU：刷新展示列表并纠正停在降级卡上的选择。
+        RefreshUsableGpuIndices();
+        EnsureGpuSelectionUsable();
+
         // 电池热插拔：硬件能力变化时重建列并重算宽度。
         bool hasBattery = _sampling.GetBattery().Percent.HasValue;
         if (hasBattery != HasBattery)

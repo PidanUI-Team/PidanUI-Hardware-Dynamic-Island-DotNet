@@ -83,6 +83,10 @@ public sealed partial class SettingsViewModel : ObservableObject
             case nameof(IslandViewModel.SelectedGpuIndex):
                 OnPropertyChanged(nameof(SelectedGpuComboIndex));
                 break;
+            case nameof(IslandViewModel.UsableGpuIndices):
+                OnPropertyChanged(nameof(GpuDisplayItems));
+                OnPropertyChanged(nameof(SelectedGpuComboIndex));
+                break;
         }
     }
 
@@ -93,7 +97,8 @@ public sealed partial class SettingsViewModel : ObservableObject
     public IReadOnlyList<MetricToggleViewModel> MetricOptions { get; }
 
     /// <summary>
-    /// GPU 显示下拉项：首项为"全部（取最大）"，其后按索引对应各物理 GPU。
+    /// GPU 显示下拉项：首项为"全部（取最大）"，其后只列出采样能正常工作的卡。
+    /// DXGI 目录里的同名降级卡（PDH 无引擎实例）不展示，避免选了却一直显示"—"。
     /// 单卡机器也保留首项，便于在"自动"与"指定该卡"之间切换。
     /// </summary>
     public IReadOnlyList<string> GpuDisplayItems
@@ -102,22 +107,62 @@ public sealed partial class SettingsViewModel : ObservableObject
         {
             var items = new List<string> { "全部（取最大）" };
             IReadOnlyList<string> names = _island.GpuNames;
-            for (int i = 0; i < names.Count; i++)
+            IReadOnlyList<int> usable = _island.UsableGpuIndices;
+            bool multi = usable.Count > 1;
+            foreach (int index in usable)
             {
-                items.Add(names.Count > 1 ? $"GPU {i} · {names[i]}" : names[i]);
+                if (index < 0 || index >= names.Count)
+                {
+                    continue;
+                }
+                items.Add(multi ? $"GPU {index} · {names[index]}" : names[index]);
             }
             return items;
         }
     }
 
-    /// <summary>下拉框选中项：-1 → 索引 0；GPU i → 索引 i+1。</summary>
+    /// <summary>
+    /// 下拉选中项与目录索引的映射：位置 0 → -1（全部），位置 k → UsableGpuIndices[k-1]。
+    /// 映射随有效卡集合变化，不能再用"索引+1"直接换算。
+    /// </summary>
     public int SelectedGpuComboIndex
     {
-        get => _island.SelectedGpuIndex + 1;
+        get
+        {
+            int selected = _island.SelectedGpuIndex;
+            if (selected < 0)
+            {
+                return 0;
+            }
+
+            IReadOnlyList<int> usable = _island.UsableGpuIndices;
+            for (int i = 0; i < usable.Count; i++)
+            {
+                if (usable[i] == selected)
+                {
+                    return i + 1;
+                }
+            }
+            return 0; // 选中项已不在可用列表时回退到"全部"
+        }
         set
         {
-            int index = value - 1;
-            if (index != _island.SelectedGpuIndex && index >= -1)
+            int index;
+            if (value <= 0)
+            {
+                index = -1;
+            }
+            else
+            {
+                IReadOnlyList<int> usable = _island.UsableGpuIndices;
+                if (value - 1 >= usable.Count)
+                {
+                    return;
+                }
+                index = usable[value - 1];
+            }
+
+            if (index != _island.SelectedGpuIndex)
             {
                 _island.SelectGpuCommand.Execute(index);
             }
