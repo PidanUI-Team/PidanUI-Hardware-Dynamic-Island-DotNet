@@ -327,15 +327,15 @@ public sealed partial class IslandViewModel : ObservableObject
     private void ThrowNewException() => throw new Exception("这是一个测试异常，用来测试异常堆栈信息是否能正常生成。");
 
     /// <summary>
-    /// 模拟"无法安全恢复"的异常，用来验证致命异常不会被吞掉。
-    /// 抛的是托管侧新建的实例，不会真的申请内存，因此触发后进程只是走正常的崩溃退出流程。
-    /// 需要二次确认，避免误点直接终止程序。
+    /// 模拟"无法安全恢复"的异常，用来验证致命异常的处理流程。
+    /// 抛的是托管侧新建的实例，不会真的申请内存，因此触发不会拖垮系统。
+    /// 需要二次确认，避免误点直接把程序重启或退出。
     /// </summary>
     [RelayCommand]
     private void ThrowFatalException()
     {
         MessageBoxResult confirm = MessageBox.Show(
-            "将抛出一个 OutOfMemoryException（不会真的耗尽内存），程序会按“不可恢复异常”的流程立即退出。\n\n确定要触发吗？",
+            "将抛出一个 OutOfMemoryException（不会真的耗尽内存）。\n\n程序会冻结监控模块、定格当前读数，然后询问是否重启（若已开启“出错时静默重启”则直接重启）。\n\n确定要触发吗？",
             "调试：触发不可恢复异常",
             MessageBoxButton.OKCancel,
             MessageBoxImage.Warning,
