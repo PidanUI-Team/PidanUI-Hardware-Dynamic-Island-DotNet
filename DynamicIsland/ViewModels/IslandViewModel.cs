@@ -328,6 +328,14 @@ public sealed partial class IslandViewModel : ObservableObject
         _log.Info("调试：手动触发不可恢复异常");
         throw new OutOfMemoryException("调试：模拟不可恢复异常，用于验证致命异常不被吞掉");
     }
+
+    /// <summary>调试用：模拟"窗口隐藏"触发的冻结，验证界面定格与恢复。</summary>
+    [RelayCommand]
+    private void FreezeSamplingDebug() => FreezeSampling("调试菜单手动触发");
+
+    /// <summary>调试用：解冻，验证恢复后不会出现跨越冻结时长的尖峰。</summary>
+    [RelayCommand]
+    private void ResumeSamplingDebug() => ResumeSampling("调试菜单手动触发");
 #endif
 
     [RelayCommand]
@@ -335,6 +343,8 @@ public sealed partial class IslandViewModel : ObservableObject
     {
         Collapsed = true;
         HideRequested?.Invoke();
+        // 窗口看不见时没人看数值，继续采样只是白烧 CPU；冻结比 Stop/Start 便宜，且读数会定格。
+        FreezeSampling("灵动岛收起为托盘图标");
         _tray.Show();
         _log.Info("灵动岛已收起为托盘图标");
     }
@@ -344,8 +354,39 @@ public sealed partial class IslandViewModel : ObservableObject
     {
         Collapsed = false;
         _tray.Hide();
+        ResumeSampling("灵动岛从托盘恢复");
         _log.Info("灵动岛已从托盘恢复");
         ShowRequested?.Invoke();
+    }
+
+    /// <summary>
+    /// 冻结采样。已释放时静默跳过：致命异常路径会先析构采样服务，
+    /// 之后再走到托盘相关命令属于正常收尾，不该因此再抛异常。
+    /// </summary>
+    private void FreezeSampling(string reason)
+    {
+        try
+        {
+            _sampling.Freeze();
+            _log.Info($"采样已冻结（{reason}）");
+        }
+        catch (ObjectDisposedException)
+        {
+            _log.Info($"采样服务已释放，跳过冻结（{reason}）");
+        }
+    }
+
+    private void ResumeSampling(string reason)
+    {
+        try
+        {
+            _sampling.Resume();
+            _log.Info($"采样已恢复（{reason}）");
+        }
+        catch (ObjectDisposedException)
+        {
+            _log.Info($"采样服务已释放，跳过恢复（{reason}）");
+        }
     }
 
     [RelayCommand]
