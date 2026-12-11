@@ -29,10 +29,9 @@
                         Background="{Binding Palette.CardBg}"
                         BorderBrush="{Binding Palette.CardStroke}">
                 <TabControl.Resources>
-                    <!-- 标签头默认用系统黑字，深色主题下会落到深色底上而看不清；统一改为主题文字色 -->
+                    <!-- 标签头文字直接绑定到窗口的主题画刷（不经 Style/TemplateBinding 转发），
+                         切主题时 Palette 整体替换也能实时刷新；选中态用强调色，未选中用次级文字色。 -->
                     <Style TargetType="TabItem">
-                        <Setter Property="Foreground"
-                                Value="{Binding Palette.Text, RelativeSource={RelativeSource AncestorType=Window}}" />
                         <Setter Property="Padding" Value="12,5" />
                         <Setter Property="Template">
                             <Setter.Value>
@@ -40,14 +39,16 @@
                                     <Border x:Name="Bd" Padding="{TemplateBinding Padding}"
                                             Background="Transparent"
                                             BorderBrush="Transparent" BorderThickness="0,0,0,2">
-                                        <ContentPresenter ContentSource="Header"
+                                        <ContentPresenter x:Name="HeaderPresenter" ContentSource="Header"
                                                           HorizontalAlignment="Center" VerticalAlignment="Center"
-                                                          TextElement.Foreground="{TemplateBinding Foreground}" />
+                                                          TextElement.Foreground="{Binding Palette.Muted, RelativeSource={RelativeSource AncestorType=Window}}" />
                                     </Border>
                                     <ControlTemplate.Triggers>
                                         <Trigger Property="IsSelected" Value="True">
                                             <Setter TargetName="Bd" Property="BorderBrush"
                                                     Value="{Binding Palette.ActiveBg, RelativeSource={RelativeSource AncestorType=Window}}" />
+                                            <Setter TargetName="HeaderPresenter" Property="TextElement.Foreground"
+                                                    Value="{Binding Palette.Text, RelativeSource={RelativeSource AncestorType=Window}}" />
                                         </Trigger>
                                         <Trigger Property="IsMouseOver" Value="True">
                                             <Setter TargetName="Bd" Property="Background"
