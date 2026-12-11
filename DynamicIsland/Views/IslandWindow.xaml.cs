@@ -334,7 +334,7 @@ public partial class IslandWindow : Window
         debugMenu.Items.Add(Menu("触发不可恢复异常（调试）", _viewModel.ThrowFatalExceptionCommand));
         debugMenu.Items.Add(new Separator());
         // 冻结平时只由"窗口隐藏"和"致命异常"被动触发，这两项用于手动验证定格与恢复。
-        debugMenu.Items.Add(Menu("冻结监控模块（调试）", _viewModel.FreezeSamplingDebugCommand));
+        debugMenu.Items.Add(Menu("冻结采样（调试）", _viewModel.FreezeSamplingDebugCommand));
         debugMenu.Items.Add(Menu("恢复采样（调试）", _viewModel.ResumeSamplingDebugCommand));
         menu.Items.Add(debugMenu);
 #endif
