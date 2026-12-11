@@ -23,10 +23,47 @@
             <TextBlock Grid.Row="0" Text="设置" FontSize="15" FontWeight="SemiBold"
                        Foreground="{Binding Palette.Text}" VerticalAlignment="Center" />
 
-            <TabControl Grid.Row="1" Margin="0,4,0,0">
-                <!-- ==== 外观 ==== -->
-                <TabItem Header="外观">
-                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <!-- TabControl 内容区默认取系统浅色底，深色主题下会与浅色文字重叠看不清；
+                 显式绑定主题 CardBg，让内容区跟窗口同底色。 -->
+            <TabControl Grid.Row="1" Margin="0,4,0,0"
+                        Background="{Binding Palette.CardBg}"
+                        BorderBrush="{Binding Palette.CardStroke}">
+                <TabControl.Resources>
+                    <!-- 标签头默认用系统黑字，深色主题下会落到深色底上而看不清；统一改为主题文字色 -->
+                    <Style TargetType="TabItem">
+                        <Setter Property="Foreground"
+                                Value="{Binding Palette.Text, RelativeSource={RelativeSource AncestorType=Window}}" />
+                        <Setter Property="Padding" Value="12,5" />
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="TabItem">
+                                    <Border x:Name="Bd" Padding="{TemplateBinding Padding}"
+                                            Background="Transparent"
+                                            BorderBrush="Transparent" BorderThickness="0,0,0,2">
+                                        <ContentPresenter ContentSource="Header"
+                                                          HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                          TextElement.Foreground="{TemplateBinding Foreground}" />
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsSelected" Value="True">
+                                            <Setter TargetName="Bd" Property="BorderBrush"
+                                                    Value="{Binding Palette.ActiveBg, RelativeSource={RelativeSource AncestorType=Window}}" />
+                                        </Trigger>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="Bd" Property="Background"
+                                                    Value="{Binding Palette.ItemBg, RelativeSource={RelativeSource AncestorType=Window}}" />
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                </TabControl.Resources>
+
+                <!-- ==== 常规与外观 ==== -->
+                <TabItem Header="常规与外观">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                  Background="{Binding Palette.CardBg}">
                         <StackPanel Margin="10,10,10,8">
                             <StackPanel>
                                 <TextBlock Text="主题" FontSize="11" Foreground="{Binding Palette.Muted}" />
@@ -41,6 +78,15 @@
                                 <CheckBox Content="置顶灵动岛" IsChecked="{Binding IsTopmost}"
                                           Foreground="{Binding Palette.Text}" />
                                 <TextBlock Text="关闭后全屏应用会盖住灵动岛"
+                                           FontSize="10" Foreground="{Binding Palette.Muted}" Margin="0,3,0,0" />
+                            </StackPanel>
+
+                            <StackPanel Margin="0,8,0,0">
+                                <CheckBox Content="开机自启动" IsChecked="{Binding AutoStart}"
+                                          Foreground="{Binding Palette.Text}" />
+                                <CheckBox Content="出错时静默重启" IsChecked="{Binding SilentRestart}"
+                                          Margin="0,8,0,0" Foreground="{Binding Palette.Text}" />
+                                <TextBlock Text="遇到无法恢复的错误时不询问，直接重启"
                                            FontSize="10" Foreground="{Binding Palette.Muted}" Margin="0,3,0,0" />
                             </StackPanel>
 
@@ -73,7 +119,8 @@
 
                 <!-- ==== 硬件监控 ==== -->
                 <TabItem Header="硬件监控">
-                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                  Background="{Binding Palette.CardBg}">
                         <StackPanel Margin="10,10,10,8">
                             <StackPanel>
                                 <TextBlock Text="刷新频率" FontSize="11" Foreground="{Binding Palette.Muted}" />
@@ -112,21 +159,13 @@
 
                 <!-- ==== 关于 ==== -->
                 <TabItem Header="关于">
-                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                  Background="{Binding Palette.CardBg}">
                         <StackPanel Margin="10,10,10,8">
-                            <StackPanel>
-                                <CheckBox Content="开机自启动" IsChecked="{Binding AutoStart}"
-                                          Foreground="{Binding Palette.Text}" />
-                                <CheckBox Content="出错时静默重启" IsChecked="{Binding SilentRestart}"
-                                          Margin="0,8,0,0" Foreground="{Binding Palette.Text}" />
-                                <TextBlock Text="遇到无法恢复的错误时不询问，直接重启"
-                                           FontSize="10" Foreground="{Binding Palette.Muted}" Margin="0,3,0,0" />
-                            </StackPanel>
-
-                            <Button Margin="0,14,0,0" Height="30" Content="收起为托盘图标"
+                            <Button Height="30" Content="收起为托盘图标"
                                     Command="{Binding CollapseToTrayCommand}" />
 
-                            <TextBlock Margin="0,16,0,0" HorizontalAlignment="Center"
+                            <TextBlock Margin="0,18,0,0" HorizontalAlignment="Center"
                                        Text="{Binding ProgramVersion, StringFormat=版本 {0}}"
                                        Foreground="{Binding Palette.Muted}" FontSize="10" />
 
