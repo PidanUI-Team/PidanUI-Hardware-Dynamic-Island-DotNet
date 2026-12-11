@@ -80,6 +80,9 @@ public sealed partial class SettingsViewModel : ObservableObject
                     option.Refresh();
                 }
                 break;
+            case nameof(IslandViewModel.SelectedGpuIndex):
+                OnPropertyChanged(nameof(SelectedGpuComboIndex));
+                break;
         }
     }
 
@@ -88,6 +91,38 @@ public sealed partial class SettingsViewModel : ObservableObject
     public IReadOnlyList<ThemeOption> Themes => _island.ThemeItems();
     public int[] RefreshRates => [1, 2, 5];
     public IReadOnlyList<MetricToggleViewModel> MetricOptions { get; }
+
+    /// <summary>
+    /// GPU 显示下拉项：首项为"全部（取最大）"，其后按索引对应各物理 GPU。
+    /// 单卡机器也保留首项，便于在"自动"与"指定该卡"之间切换。
+    /// </summary>
+    public IReadOnlyList<string> GpuDisplayItems
+    {
+        get
+        {
+            var items = new List<string> { "全部（取最大）" };
+            IReadOnlyList<string> names = _island.GpuNames;
+            for (int i = 0; i < names.Count; i++)
+            {
+                items.Add(names.Count > 1 ? $"GPU {i} · {names[i]}" : names[i]);
+            }
+            return items;
+        }
+    }
+
+    /// <summary>下拉框选中项：-1 → 索引 0；GPU i → 索引 i+1。</summary>
+    public int SelectedGpuComboIndex
+    {
+        get => _island.SelectedGpuIndex + 1;
+        set
+        {
+            int index = value - 1;
+            if (index != _island.SelectedGpuIndex && index >= -1)
+            {
+                _island.SelectGpuCommand.Execute(index);
+            }
+        }
+    }
 
     public ThemePalette Palette => _island.Palette;
     public string ProgramVersion => AppConstants.ProgramVersion;

@@ -99,6 +99,16 @@ public sealed class ConfigService : IConfigService
     // 默认询问用户：静默重启会吞掉"出了什么问题"的信号，只在用户明确选择后才用。
     public bool SilentRestart => ReadBool("silent_restart") ?? false;
 
+    // 默认 -1：在全部 GPU 中取最大占用率。 corrupt / 越界值都回落到该口径。
+    public int SelectedGpuIndex
+    {
+        get
+        {
+            int value = ReadInt("gpu_index") ?? -1;
+            return value >= -1 ? value : -1;
+        }
+    }
+
     public IReadOnlySet<MetricKind> EnabledMetrics
     {
         get
@@ -197,6 +207,18 @@ public sealed class ConfigService : IConfigService
         }
 
         _root["silent_restart"] = enabled;
+        SaveAndNotify();
+    }
+
+    public void SetSelectedGpuIndex(int index)
+    {
+        int value = index >= -1 ? index : -1;
+        if (SelectedGpuIndex == value)
+        {
+            return;
+        }
+
+        _root["gpu_index"] = value;
         SaveAndNotify();
     }
 

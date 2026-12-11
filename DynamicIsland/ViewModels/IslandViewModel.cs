@@ -58,6 +58,9 @@ public sealed partial class IslandViewModel : ObservableObject
         _deviceInfo = deviceInfo;
         _isTopmost = config.Topmost;
         _silentRestart = config.SilentRestart;
+        // 配置里的索引可能超出当前机器实际 GPU 数（换机 / 手工改配置），越界时回落到"全部取最大"。
+        int storedGpuIndex = config.SelectedGpuIndex;
+        selectedGpuIndex = storedGpuIndex < _deviceInfo.GpuNames.Count ? storedGpuIndex : -1;
         HasBattery = _sampling.GetBattery().Percent.HasValue;
         _enabledMetrics = ReadUsableMetrics();
         _sampling.SetEnabledMetrics(_enabledMetrics);
@@ -220,6 +223,7 @@ public sealed partial class IslandViewModel : ObservableObject
     private void SelectGpu(int index)
     {
         SelectedGpuIndex = index;
+        _config.SetSelectedGpuIndex(index);
         _log.Info($"切换 GPU 显示：{(index < 0 ? "全部（取最大）" : $"GPU {index}")}");
         try
         {
@@ -574,6 +578,14 @@ public sealed partial class IslandViewModel : ObservableObject
         if (_silentRestart != _config.SilentRestart)
         {
             SilentRestart = _config.SilentRestart;
+        }
+
+        int configuredGpu = _config.SelectedGpuIndex;
+        if (SelectedGpuIndex != configuredGpu
+            && configuredGpu < _deviceInfo.GpuNames.Count)
+        {
+            SelectedGpuIndex = configuredGpu;
+            ApplyValues();
         }
 
         IReadOnlySet<MetricKind> enabled = ReadUsableMetrics();
