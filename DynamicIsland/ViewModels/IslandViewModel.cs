@@ -236,26 +236,9 @@ public sealed partial class IslandViewModel : ObservableObject
     /// </summary>
     private void RefreshUsableGpuIndices()
     {
-        IReadOnlyList<string> names = _deviceInfo.GpuNames;
-        HashSet<int> active = _sampling.ActiveGpuIndices.ToHashSet();
-        var usable = new List<int>(names.Count);
+        IReadOnlyList<int> usable = GpuCatalog.GetUsableIndices(
+            _deviceInfo.GpuNames, _sampling.ActiveGpuIndices);
 
-        var groups = names.Select((name, index) => (Name: name, Index: index))
-            .GroupBy(item => item.Name, StringComparer.OrdinalIgnoreCase);
-        foreach (var group in groups)
-        {
-            int[] members = group.Select(item => item.Index).ToArray();
-            if (members.Length == 1)
-            {
-                usable.Add(members[0]);
-                continue;
-            }
-
-            int[] activeMembers = members.Where(active.Contains).ToArray();
-            usable.AddRange(activeMembers.Length > 0 ? activeMembers : members);
-        }
-
-        usable.Sort();
         if (usable.Count == UsableGpuIndices.Count
             && usable.Zip(UsableGpuIndices).All(pair => pair.First == pair.Second))
         {
