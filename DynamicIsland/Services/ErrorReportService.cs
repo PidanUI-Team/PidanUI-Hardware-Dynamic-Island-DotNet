@@ -7,7 +7,9 @@ using MonitorModule;
 namespace DynamicIsland.Services;
 
 /// <summary>收集环境、堆栈与最近错误，生成可一键复制的纯文本报告。</summary>
-public sealed class ErrorReportService(IDeviceInfoService deviceInfo) : IErrorReportService
+public sealed class ErrorReportService(
+    IDeviceInfoService deviceInfo,
+    ISamplingService sampling) : IErrorReportService
 {
     private readonly object _gate = new();
     private readonly Queue<ReportEntry> _history = new();
@@ -62,18 +64,18 @@ public sealed class ErrorReportService(IDeviceInfoService deviceInfo) : IErrorRe
     }
 
     /// <summary>
-    /// 格式化 GPU 名称：多卡时按目录索引加前缀，与 GPU 显示菜单保持一致，
-    /// 避免双显卡等同名适配器在报告里看起来像重复的两张卡。
+    /// 与 GPU 菜单共用同一套过滤口径：同名组里剔除不参与采样的降级卡，
+    /// 避免双显卡等同名适配器在报告里显示成两张卡。
     /// </summary>
-    private static string FormatGpuNames(IReadOnlyList<string> names)
+    private string FormatGpuNames(IReadOnlyList<string> names)
     {
         if (names.Count == 0)
         {
             return "unknown";
         }
 
-        bool multi = names.Count > 1;
-        return string.Join(" / ", names.Select((name, index) => multi ? $"GPU {index} · {name}" : name));
+        IReadOnlyList<int> usable = GpuCatalog.GetUsableIndices(names, sampling.ActiveGpuIndices);
+        return string.Join(" / ", usable.Select(index => names[index]));
     }
 
     /// <summary>生成并展示报告；异常本身需要留档时由调用方先调用 Record。</summary>
