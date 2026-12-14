@@ -9,14 +9,28 @@ using DynamicIsland.Services.Interfaces;
 namespace DynamicIsland.Services;
 
 /// <summary>外部轮播图：按满列比例居中裁剪、1200px 宽输出 PNG，并提供交叉淡化用的当前图。</summary>
-public sealed class PhotoService(IConfigService config, Dispatcher dispatcher) : IPhotoService
+public sealed class PhotoService : IPhotoService
 {
-    private readonly DispatcherTimer _timer = new(TimeSpan.FromSeconds(config.PhotoInterval), DispatcherPriority.Background, OnTick, dispatcher);
+    private readonly IConfigService _config;
+    private readonly Dispatcher _dispatcher;
+    private readonly DispatcherTimer _timer;
     private string[] _files = [];
     private int _index;
     // 解码代次：慢图解码完成时若已切换到下一张，直接丢弃，不覆盖当前图。
     private int _decodeGeneration;
     private ImageSource? _currentImage;
+
+    // ==== 构造 ====
+    // 定时器回调必须在构造期绑定为实例方法：字段初始化器不能引用实例方法，
+    // 而旧的静态 OnTick 靠 sender 反推服务——Tick 的 sender 其实是 DispatcherTimer 本身，
+    // 该判断恒为 false，导致自动轮换从未推进索引（只有手动「下一张图片」能切图）。
+    public PhotoService(IConfigService config, Dispatcher dispatcher)
+    {
+        _config = config;
+        _dispatcher = dispatcher;
+        _timer = new DispatcherTimer(
+            TimeSpan.FromSeconds(config.PhotoInterval), DispatcherPriority.Background, OnTick, dispatcher);
+    }
 
     public event EventHandler? Changed;
 
@@ -77,10 +91,10 @@ public sealed class PhotoService(IConfigService config, Dispatcher dispatcher) :
         }
 
         Enabled = enabled;
-        config.SetPhotos(enabled);
+        _config.SetPhotos(enabled);
         if (enabled)
         {
-            _timer.Interval = TimeSpan.FromSeconds(config.PhotoInterval);
+            _timer.Interval = TimeSpan.FromSeconds(_config.PhotoInterval);
             _timer.Start();
         }
         else
@@ -101,10 +115,14 @@ public sealed class PhotoService(IConfigService config, Dispatcher dispatcher) :
 
     public void SetInterval(int seconds)
     {
-        config.SetPhotoInterval(seconds);
-        _timer.Interval = TimeSpan.FromSeconds(config.PhotoInterval);
+        _config.SetPhotoInterval(seconds);
+        _timer.Interval = TimeSpan.FromSeconds(_config.PhotoInterval);
     }
 
+    /// <summary>
+    /// 切换到下一张轮换图：右键菜单「下一张图片」与定时轮换共用这一个入口，
+    /// 避免两条路径各自维护索引推进逻辑而出现行为分叉。
+    /// </summary>
     public void Next()
     {
         if (!HasPhotos)
@@ -199,7 +217,7 @@ public sealed class PhotoService(IConfigService config, Dispatcher dispatcher) :
         if (!HasPhotos)
         {
             _currentImage = null;
-            dispatcher.InvokeAsync(() => Changed?.Invoke(this, EventArgs.Empty));
+            _dispatcher.InvokeAsync(() => Changed?.Invoke(this, EventArgs.Empty));
             return;
         }
 
@@ -210,7 +228,7 @@ public sealed class PhotoService(IConfigService config, Dispatcher dispatcher) :
 
             // 代次校验与赋值都回到 UI 线程：既避免 _currentImage 跨线程写，
             // 也保证慢图解码完成时若已切到下一张就直接丢弃，不会覆盖当前图。
-            await dispatcher.InvokeAsync(() =>
+            await _dispatcher.InvokeAsync(() =>
             {
                 if (generation != _decodeGeneration)
                 {
@@ -241,11 +259,15 @@ public sealed class PhotoService(IConfigService config, Dispatcher dispatcher) :
         }
     }
 
-    private static void OnTick(object? sender, EventArgs e)
+    /// <summary>
+    /// 定时回调：与右键「下一张图片」共用 Next()，只多一层 Enabled 保护。
+    /// sender 是 DispatcherTimer 自身，不能再像旧实现那样从 sender 反推服务实例。
+    /// </summary>
+    private void OnTick(object? sender, EventArgs e)
     {
-        if (sender is PhotoService service && service.Enabled)
+        if (Enabled)
         {
-            service.Next();
+            Next();
         }
     }
 }
