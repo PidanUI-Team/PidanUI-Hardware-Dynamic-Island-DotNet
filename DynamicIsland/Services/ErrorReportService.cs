@@ -64,9 +64,9 @@ public sealed class ErrorReportService(
     }
 
     /// <summary>
-    /// 与 GPU 菜单共用同一套过滤口径：同名组里剔除不参与采样的降级卡。
-    /// 报告是纯文本，同型号卡无法靠索引区分，最后再按名称去重——否则
-    /// 两张都采到数的同型号卡、或采样尚无有效数据时，报告仍会列出两行相同名字。
+    /// 报告 GPU 文本：先在集合层面剔除降级卡（与菜单共用口径），再按过滤后的索引集合拼接。
+    /// 同名且都可用的卡补索引号区分，独名牌保持原名；不再按名称 Distinct 兜底，
+    /// 否则两张都采到数的同型号卡会被误合成一张，丢失真实的双卡信息。
     /// </summary>
     private string FormatGpuNames(IReadOnlyList<string> names)
     {
@@ -75,8 +75,20 @@ public sealed class ErrorReportService(
             return "unknown";
         }
 
+        // ==== 集合层面预先过滤 ====
+        // 降级卡不进入后续文本拼接；采样未就绪时 GetUsableIndices 整组全留，靠索引号区分同名卡。
         IReadOnlyList<int> usable = GpuCatalog.GetUsableIndices(names, sampling.ActiveGpuIndices);
-        return string.Join(" / ", usable.Select(index => names[index]).Distinct(StringComparer.OrdinalIgnoreCase));
+
+        // 同名组统计：只有过滤后仍多张同名的卡才需要拼索引号。
+        var nameCounts = usable
+            .GroupBy(index => names[index], StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(group => group.Key, group => group.Count(), StringComparer.OrdinalIgnoreCase);
+
+        return string.Join(" / ", usable.Select(index =>
+        {
+            string name = names[index];
+            return nameCounts[name] > 1 ? $"GPU {index} · {name}" : name;
+        }));
     }
 
     /// <summary>生成并展示报告；异常本身需要留档时由调用方先调用 Record。</summary>
