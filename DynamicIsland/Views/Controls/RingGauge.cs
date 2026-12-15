@@ -7,6 +7,14 @@ namespace DynamicIsland.Views.Controls;
 /// <summary>矢量圆环进度：替代 Python 版 4x/6x 超采样位图。</summary>
 public sealed class RingGauge : Control
 {
+    // Control 默认 Focusable=true，但圆环只是只读指示器，不应抢占 Tab 焦点。
+    // 用静态构造函数把默认值改为 false，使所有实例天然退出 Tab 导航链。
+    static RingGauge()
+    {
+        FocusableProperty.OverrideMetadata(typeof(RingGauge),
+            new FrameworkPropertyMetadata(false));
+    }
+
     // 画笔只在画刷/粗细变化时重建，避免每次 OnRender 都新分配。
     private Pen? _trackPen;
     private Pen? _accentPen;
