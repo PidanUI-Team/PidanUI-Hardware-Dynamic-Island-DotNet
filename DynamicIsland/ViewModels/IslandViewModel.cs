@@ -123,6 +123,23 @@ public sealed partial class IslandViewModel : ObservableObject
 
     partial void OnPhotoOnChanged(bool value) => OnPropertyChanged(nameof(CanChangeTheme));
 
+    /// <summary>是否定时切换图片；关闭后仍保留当前图片并支持手动切换。</summary>
+    public bool PhotoAutoRotation
+    {
+        get => _config.PhotoAutoRotation;
+        set
+        {
+            if (_config.PhotoAutoRotation == value)
+            {
+                return;
+            }
+
+            _config.SetPhotoAutoRotation(value);
+            OnPropertyChanged();
+            _log.Info($"自动轮换已{(value ? "开启" : "禁用")}");
+        }
+    }
+
     [ObservableProperty] private ThemePalette palette = ThemeCatalog.Dark;
     [ObservableProperty] private ImageSource? panelImage;
     [ObservableProperty] private bool photoOn;
@@ -354,6 +371,13 @@ public sealed partial class IslandViewModel : ObservableObject
 
         PhotoOn = _photo.Enabled;
         _log.Info($"图片轮换已{(PhotoOn ? "开启" : "关闭")}");
+    }
+
+    [RelayCommand]
+    private void SetPhotoAutoRotation(bool enabled)
+    {
+        PhotoAutoRotation = enabled;
+        _photo.SetAutoRotation(enabled);
     }
 
     [RelayCommand]
@@ -613,6 +637,7 @@ public sealed partial class IslandViewModel : ObservableObject
     private void OnConfigChanged()
     {
         PhotoIntervalSeconds = _config.PhotoInterval;
+        OnPropertyChanged(nameof(PhotoAutoRotation));
 
         if (RefreshSeconds != _config.RefreshInterval)
         {

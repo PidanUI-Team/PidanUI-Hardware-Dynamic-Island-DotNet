@@ -84,6 +84,9 @@ public sealed class ConfigService : IConfigService
         }
     }
 
+    // 缺省保持旧行为：自动轮换开启。
+    public bool PhotoAutoRotation => ReadBool("photo_auto_rotate") ?? true;
+
     public int RefreshInterval
     {
         get
@@ -173,6 +176,17 @@ public sealed class ConfigService : IConfigService
         }
 
         _root["photo_interval"] = value;
+        SaveAndNotify();
+    }
+
+    public void SetPhotoAutoRotation(bool enabled)
+    {
+        if (PhotoAutoRotation == enabled)
+        {
+            return;
+        }
+
+        _root["photo_auto_rotate"] = enabled;
         SaveAndNotify();
     }
 

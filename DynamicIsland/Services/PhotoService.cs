@@ -92,15 +92,7 @@ public sealed class PhotoService : IPhotoService
 
         Enabled = enabled;
         _config.SetPhotos(enabled);
-        if (enabled)
-        {
-            _timer.Interval = TimeSpan.FromSeconds(_config.PhotoInterval);
-            _timer.Start();
-        }
-        else
-        {
-            _timer.Stop();
-        }
+        SyncAutoRotation();
 
         if (enabled)
         {
@@ -116,7 +108,27 @@ public sealed class PhotoService : IPhotoService
     public void SetInterval(int seconds)
     {
         _config.SetPhotoInterval(seconds);
-        _timer.Interval = TimeSpan.FromSeconds(_config.PhotoInterval);
+        SyncAutoRotation();
+    }
+
+    /// <summary>只控制定时推进；关闭后图片模式、当前图片和手动「下一张」仍保持可用。</summary>
+    public void SetAutoRotation(bool enabled)
+    {
+        _config.SetPhotoAutoRotation(enabled);
+        SyncAutoRotation();
+    }
+
+    private void SyncAutoRotation()
+    {
+        if (Enabled && HasPhotos && _config.PhotoAutoRotation)
+        {
+            _timer.Interval = TimeSpan.FromSeconds(_config.PhotoInterval);
+            _timer.Start();
+        }
+        else
+        {
+            _timer.Stop();
+        }
     }
 
     /// <summary>

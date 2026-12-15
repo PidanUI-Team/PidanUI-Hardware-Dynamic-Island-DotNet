@@ -13,6 +13,7 @@ public interface IPhotoService
     void Scan();
     void SetEnabled(bool enabled);
     void SetInterval(int seconds);
+    void SetAutoRotation(bool enabled);
     void Next();
     Task<int> UploadAsync(IEnumerable<string> files);
 }
