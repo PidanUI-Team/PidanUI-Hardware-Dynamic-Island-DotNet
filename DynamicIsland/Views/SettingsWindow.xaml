@@ -120,6 +120,11 @@
                                 </Grid>
                             </StackPanel>
 
+                            <CheckBox Margin="0,8,0,0" Content="随机轮换"
+                                      IsChecked="{Binding PhotoRandom}"
+                                      Foreground="{Binding Palette.Text}"
+                                      ToolTip="开启后下一张轮换图随机选取；关闭则按文件顺序轮换" />
+
                             <CheckBox Margin="0,8,0,0" Content="禁用自动轮换"
                                       IsChecked="{Binding PhotoAutoRotationDisabled}"
                                       Foreground="{Binding Palette.Text}"

@@ -116,10 +116,8 @@ public partial class App : Application
         tray.Initialize(
             () => Dispatcher.Invoke(() => _viewModel.RestoreFromTrayCommand.Execute(null)),
             () => Dispatcher.Invoke(OpenSettings),
-            () => Dispatcher.Invoke(() => _viewModel.NextPhotoCommand.Execute(null)),
             () => Dispatcher.Invoke(OpenUploadDialog),
-            () => Dispatcher.Invoke(ExitApplication),
-            () => _viewModel.PhotoOn);
+            () => Dispatcher.Invoke(ExitApplication));
 
         _services.GetRequiredService<ISamplingService>().Start();
         _islandWindow.Show();

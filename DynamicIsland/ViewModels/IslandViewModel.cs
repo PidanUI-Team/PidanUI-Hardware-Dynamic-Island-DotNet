@@ -118,6 +118,12 @@ public sealed partial class IslandViewModel : ObservableObject
     /// <summary>当前生效的主题键；轮换图锁定深色时对勾应指向深色而非用户偏好。</summary>
     public string CurrentThemeKey => _theme.IsLocked ? ThemeCatalog.Dark.Key : _theme.CurrentKey;
 
+    /// <summary>全部轮换图展示名，供「选择轮换图」菜单使用。</summary>
+    public IReadOnlyList<string> PhotoNames => _photo.PhotoNames;
+
+    /// <summary>当前轮换图目录序号；无图时为 -1。</summary>
+    public int CurrentPhotoIndex => _photo.CurrentIndex;
+
     /// <summary>轮换图模式锁定深色，此时不允许切换主题。</summary>
     public bool CanChangeTheme => !PhotoOn;
 
@@ -380,6 +386,26 @@ public sealed partial class IslandViewModel : ObservableObject
         _photo.SetAutoRotation(enabled);
     }
 
+    /// <summary>是否随机切换下一张轮换图；关闭时按目录顺序推进。</summary>
+    public bool PhotoRandom
+    {
+        get => _config.PhotoRandom;
+        set
+        {
+            if (_config.PhotoRandom == value)
+            {
+                return;
+            }
+
+            _config.SetPhotoRandom(value);
+            OnPropertyChanged();
+            _log.Info($"随机轮换已{(value ? "开启" : "关闭")}");
+        }
+    }
+
+    [RelayCommand]
+    private void SetPhotoRandom(bool enabled) => PhotoRandom = enabled;
+
     [RelayCommand]
     private void SetPhotoInterval(int seconds)
     {
@@ -389,6 +415,9 @@ public sealed partial class IslandViewModel : ObservableObject
 
     [RelayCommand]
     private void NextPhoto() => _photo.Next();
+
+    [RelayCommand]
+    private void SelectPhoto(int index) => _photo.Select(index);
 
     [RelayCommand]
     private void UploadPhotos() => UploadRequested?.Invoke();
@@ -638,6 +667,7 @@ public sealed partial class IslandViewModel : ObservableObject
     {
         PhotoIntervalSeconds = _config.PhotoInterval;
         OnPropertyChanged(nameof(PhotoAutoRotation));
+        OnPropertyChanged(nameof(PhotoRandom));
 
         if (RefreshSeconds != _config.RefreshInterval)
         {

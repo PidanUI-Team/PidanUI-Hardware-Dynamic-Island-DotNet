@@ -37,6 +37,11 @@ public sealed class PhotoService : IPhotoService
     public bool Enabled { get; private set; }
     public bool HasPhotos => _files.Length > 0;
     public int Count => _files.Length;
+    public int CurrentIndex => HasPhotos ? _index : -1;
+
+    /// <summary>轮换图展示名，顺序与目录序号一致，供「选择轮换图」菜单使用。</summary>
+    public IReadOnlyList<string> PhotoNames
+        => _files.Select(path => Path.GetFileNameWithoutExtension(path)).ToArray();
 
     /// <summary>已解码的当前图（冻结）；后台解码完成后通过 Changed 通知刷新。</summary>
     public ImageSource? CurrentImage => _currentImage;
@@ -132,8 +137,22 @@ public sealed class PhotoService : IPhotoService
     }
 
     /// <summary>
-    /// 切换到下一张轮换图：右键菜单「下一张图片」与定时轮换共用这一个入口，
-    /// 避免两条路径各自维护索引推进逻辑而出现行为分叉。
+    /// 按目录序号直接切换到指定轮换图；序号越界时忽略，避免误点菜单项导致索引错位。
+    /// </summary>
+    public void Select(int index)
+    {
+        if (!HasPhotos || index < 0 || index >= _files.Length || index == _index)
+        {
+            return;
+        }
+
+        _index = index;
+        DecodeCurrent();
+    }
+
+    /// <summary>
+    /// 切换到下一张轮换图：定时轮换共用这一个入口。
+    /// 随机轮换开启时从其余图片中随机取一张（多图时避开当前图），否则按目录顺序推进。
     /// </summary>
     public void Next()
     {
@@ -142,7 +161,16 @@ public sealed class PhotoService : IPhotoService
             return;
         }
 
-        _index = (_index + 1) % _files.Length;
+        if (_config.PhotoRandom && _files.Length > 1)
+        {
+            // 在剩余 N-1 张里随机取一个偏移再加一，既避开当前图也不会停留在同一张。
+            _index = (_index + 1 + Random.Shared.Next(_files.Length - 1)) % _files.Length;
+        }
+        else
+        {
+            _index = (_index + 1) % _files.Length;
+        }
+
         DecodeCurrent();
     }
 

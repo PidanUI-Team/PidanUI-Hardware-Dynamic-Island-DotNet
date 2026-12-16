@@ -87,6 +87,9 @@ public sealed class ConfigService : IConfigService
     // 缺省保持旧行为：自动轮换开启。
     public bool PhotoAutoRotation => ReadBool("photo_auto_rotate") ?? true;
 
+    // 缺省保持旧行为：顺序轮换，随机轮换关闭。
+    public bool PhotoRandom => ReadBool("photo_random") ?? false;
+
     public int RefreshInterval
     {
         get
@@ -187,6 +190,17 @@ public sealed class ConfigService : IConfigService
         }
 
         _root["photo_auto_rotate"] = enabled;
+        SaveAndNotify();
+    }
+
+    public void SetPhotoRandom(bool enabled)
+    {
+        if (PhotoRandom == enabled)
+        {
+            return;
+        }
+
+        _root["photo_random"] = enabled;
         SaveAndNotify();
     }
 

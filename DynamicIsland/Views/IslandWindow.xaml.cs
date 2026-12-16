@@ -238,9 +238,14 @@ public partial class IslandWindow : Window
 
         menu.Items.Add(themeMenu);
 
+        // 轮换图集合会随上传/删除变化，打开菜单时按最新列表重建并对勾当前图。
+        MenuItem selectPhotoMenu = new() { Header = "选择轮换图" };
+
         // 频率/主题/GPU 的对勾都取自 VM 状态，无法直接绑定，统一在每次打开菜单时同步。
         menu.Opened += (_, _) =>
         {
+            RefreshSelectPhotoMenu(selectPhotoMenu);
+
             foreach ((MenuItem item, int seconds) in refreshEntries)
             {
                 item.IsChecked = seconds == _viewModel.RefreshSeconds;
@@ -307,6 +312,7 @@ public partial class IslandWindow : Window
         menu.Items.Add(Menu("更多设置…", _viewModel.OpenSettingsCommand));
         menu.Items.Add(new Separator());
         menu.Items.Add(Menu("上传轮换图…", _viewModel.UploadPhotosCommand));
+        menu.Items.Add(selectPhotoMenu);
         MenuItem nextPhoto = Menu("下一张图片", _viewModel.NextPhotoCommand);
         nextPhoto.SetBinding(MenuItem.IsEnabledProperty,
             new System.Windows.Data.Binding(nameof(IslandViewModel.PhotoOn)));
@@ -371,6 +377,31 @@ public partial class IslandWindow : Window
                 CommandParameter = index,
             });
         }
+    }
+
+    /// <summary>
+    /// 重建「选择轮换图」子菜单：按目录顺序列出全部图片并对勾当前图，
+    /// 点击任一项直接用 SelectPhotoCommand 跳到该张。
+    /// </summary>
+    private void RefreshSelectPhotoMenu(MenuItem selectPhotoMenu)
+    {
+        selectPhotoMenu.Items.Clear();
+        IReadOnlyList<string> names = _viewModel.PhotoNames;
+        int current = _viewModel.CurrentPhotoIndex;
+        for (int index = 0; index < names.Count; index++)
+        {
+            int captured = index;
+            selectPhotoMenu.Items.Add(new MenuItem
+            {
+                Header = names[index],
+                IsCheckable = true,
+                IsChecked = index == current,
+                Command = _viewModel.SelectPhotoCommand,
+                CommandParameter = captured,
+            });
+        }
+
+        selectPhotoMenu.IsEnabled = names.Count > 0;
     }
 
     private static bool IsButtonSource(DependencyObject? source)
