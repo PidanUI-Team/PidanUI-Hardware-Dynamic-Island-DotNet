@@ -73,6 +73,7 @@ public sealed partial class IslandViewModel : ObservableObject
         };
         _theme.ThemeChanged += (_, _) => ApplyTheme();
         _photo.Changed += (_, _) => ApplyPhoto();
+        _photo.FilesChanged += OnPhotoFilesChanged;
         _config.Changed += (_, _) => OnConfigChanged();
 
         BuildColumns();
@@ -118,10 +119,33 @@ public sealed partial class IslandViewModel : ObservableObject
     /// <summary>当前生效的主题键；轮换图锁定深色时对勾应指向深色而非用户偏好。</summary>
     public string CurrentThemeKey => _theme.IsLocked ? ThemeCatalog.Dark.Key : _theme.CurrentKey;
 
+    /// <summary>全部轮换图展示名，供「选择轮换图」菜单使用。</summary>
+    public IReadOnlyList<string> PhotoNames => _photo.PhotoNames;
+
+    /// <summary>当前轮换图目录序号；无图时为 -1。</summary>
+    public int CurrentPhotoIndex => _photo.CurrentIndex;
+
     /// <summary>轮换图模式锁定深色，此时不允许切换主题。</summary>
     public bool CanChangeTheme => !PhotoOn;
 
     partial void OnPhotoOnChanged(bool value) => OnPropertyChanged(nameof(CanChangeTheme));
+
+    /// <summary>是否定时切换图片；关闭后仍保留当前图片并支持手动切换。</summary>
+    public bool PhotoAutoRotation
+    {
+        get => _config.PhotoAutoRotation;
+        set
+        {
+            if (_config.PhotoAutoRotation == value)
+            {
+                return;
+            }
+
+            _config.SetPhotoAutoRotation(value);
+            OnPropertyChanged();
+            _log.Info($"自动轮换已{(value ? "开启" : "禁用")}");
+        }
+    }
 
     [ObservableProperty] private ThemePalette palette = ThemeCatalog.Dark;
     [ObservableProperty] private ImageSource? panelImage;
@@ -357,6 +381,33 @@ public sealed partial class IslandViewModel : ObservableObject
     }
 
     [RelayCommand]
+    private void SetPhotoAutoRotation(bool enabled)
+    {
+        PhotoAutoRotation = enabled;
+        _photo.SetAutoRotation(enabled);
+    }
+
+    /// <summary>是否随机切换下一张轮换图；关闭时按目录顺序推进。</summary>
+    public bool PhotoRandom
+    {
+        get => _config.PhotoRandom;
+        set
+        {
+            if (_config.PhotoRandom == value)
+            {
+                return;
+            }
+
+            _config.SetPhotoRandom(value);
+            OnPropertyChanged();
+            _log.Info($"随机轮换已{(value ? "开启" : "关闭")}");
+        }
+    }
+
+    [RelayCommand]
+    private void SetPhotoRandom(bool enabled) => PhotoRandom = enabled;
+
+    [RelayCommand]
     private void SetPhotoInterval(int seconds)
     {
         _photo.SetInterval(seconds);
@@ -365,6 +416,20 @@ public sealed partial class IslandViewModel : ObservableObject
 
     [RelayCommand]
     private void NextPhoto() => _photo.Next();
+
+    [RelayCommand]
+    private void SelectPhoto(int index) => _photo.Select(index);
+
+    /// <summary>
+    /// 轮换图文件夹内容变化的通知入口：服务已完成同步，这里刷新菜单数据并记日志。
+    /// 「选择轮换图」子菜单在打开时按这些最新数据重建。
+    /// </summary>
+    private void OnPhotoFilesChanged(object? sender, EventArgs e)
+    {
+        OnPropertyChanged(nameof(PhotoNames));
+        OnPropertyChanged(nameof(CurrentPhotoIndex));
+        _log.Info($"轮换图文件夹内容变化，已同步 {_photo.Count} 张图片");
+    }
 
     [RelayCommand]
     private void UploadPhotos() => UploadRequested?.Invoke();
@@ -613,6 +678,8 @@ public sealed partial class IslandViewModel : ObservableObject
     private void OnConfigChanged()
     {
         PhotoIntervalSeconds = _config.PhotoInterval;
+        OnPropertyChanged(nameof(PhotoAutoRotation));
+        OnPropertyChanged(nameof(PhotoRandom));
 
         if (RefreshSeconds != _config.RefreshInterval)
         {
@@ -674,5 +741,6 @@ public sealed partial class IslandViewModel : ObservableObject
     public void Dispose()
     {
         _sampling.SampleUpdated -= OnSampleUpdated;
+        _photo.FilesChanged -= OnPhotoFilesChanged;
     }
 }

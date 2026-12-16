@@ -61,6 +61,13 @@ public sealed partial class SettingsViewModel : ObservableObject
             case nameof(IslandViewModel.PhotoIntervalSeconds):
                 OnPropertyChanged(nameof(PhotoIntervalText));
                 break;
+            case nameof(IslandViewModel.PhotoAutoRotation):
+                OnPropertyChanged(nameof(PhotoAutoRotationDisabled));
+                OnPropertyChanged(nameof(CanEditPhotoInterval));
+                break;
+            case nameof(IslandViewModel.PhotoRandom):
+                OnPropertyChanged(nameof(PhotoRandom));
+                break;
             case nameof(IslandViewModel.PhotoOn):
                 OnPropertyChanged(nameof(PhotoOn));
                 OnPropertyChanged(nameof(CanChangeTheme));
@@ -247,6 +254,22 @@ public sealed partial class SettingsViewModel : ObservableObject
         set => TogglePhotoModeCommand.Execute(value);
     }
 
+    /// <summary>界面使用反向语义：「禁用自动轮换」勾选后禁用间隔编辑。</summary>
+    public bool PhotoAutoRotationDisabled
+    {
+        get => !_island.PhotoAutoRotation;
+        set => SetPhotoAutoRotationCommand.Execute(!value);
+    }
+
+    public bool CanEditPhotoInterval => !PhotoAutoRotationDisabled;
+
+    /// <summary>随机轮换：开启后下一张轮换图从其余图片中随机选取。</summary>
+    public bool PhotoRandom
+    {
+        get => _island.PhotoRandom;
+        set => SetPhotoRandomCommand.Execute(value);
+    }
+
     public bool CanChangeTheme => _island.CanChangeTheme;
 
     public bool AutoStart
@@ -281,6 +304,8 @@ public sealed partial class SettingsViewModel : ObservableObject
     public ICommand SetThemeCommand => _island.SetThemeCommand;
     public ICommand SetRefreshRateCommand => _island.SetRefreshRateCommand;
     public ICommand SetPhotoIntervalCommand => _island.SetPhotoIntervalCommand;
+    public ICommand SetPhotoAutoRotationCommand => _island.SetPhotoAutoRotationCommand;
+    public ICommand SetPhotoRandomCommand => _island.SetPhotoRandomCommand;
     public ICommand TogglePhotoModeCommand => _island.TogglePhotoModeCommand;
     public ICommand ToggleAutoStartCommand => _island.ToggleAutoStartCommand;
     public ICommand UploadPhotosCommand => _island.UploadPhotosCommand;

@@ -14,6 +14,10 @@ public sealed class PhotoService : IPhotoService
     private readonly IConfigService _config;
     private readonly Dispatcher _dispatcher;
     private readonly DispatcherTimer _timer;
+    // 文件夹变化防抖：一次改名/保存会连发多个事件，合并成一次同步再通知。
+    private readonly DispatcherTimer _syncDebounce;
+    private FileSystemWatcher? _watcher;
+    private bool _uploading;
     private string[] _files = [];
     private int _index;
     // 解码代次：慢图解码完成时若已切换到下一张，直接丢弃，不覆盖当前图。
@@ -30,13 +34,30 @@ public sealed class PhotoService : IPhotoService
         _dispatcher = dispatcher;
         _timer = new DispatcherTimer(
             TimeSpan.FromSeconds(config.PhotoInterval), DispatcherPriority.Background, OnTick, dispatcher);
+        _syncDebounce = new DispatcherTimer(
+            TimeSpan.FromMilliseconds(200), DispatcherPriority.Background, OnSyncDebounce, dispatcher);
+        EnsureWatcher();
     }
 
     public event EventHandler? Changed;
+    public event EventHandler? FilesChanged;
 
     public bool Enabled { get; private set; }
     public bool HasPhotos => _files.Length > 0;
     public int Count => _files.Length;
+    public int CurrentIndex => HasPhotos ? _index : -1;
+
+    /// <summary>
+    /// 轮换图展示名：取文件名去掉末尾 .png，结果为空（如文件名本身是 "png.png"）时退化为显示目录索引。
+    /// 顺序与目录序号一致，供「选择轮换图」菜单使用。
+    /// </summary>
+    public IReadOnlyList<string> PhotoNames => _files
+        .Select((path, index) =>
+        {
+            string name = Path.GetFileName(path).TrimEnd(".png").ToString();
+            return string.IsNullOrEmpty(name) ? index.ToString() : name;
+        })
+        .ToArray();
 
     /// <summary>已解码的当前图（冻结）；后台解码完成后通过 Changed 通知刷新。</summary>
     public ImageSource? CurrentImage => _currentImage;
@@ -46,6 +67,7 @@ public sealed class PhotoService : IPhotoService
     public void Scan()
     {
         bool wasEnabled = Enabled;
+        EnsureWatcher();
         try
         {
             Directory.CreateDirectory(PhotoDirectory);
@@ -78,6 +100,120 @@ public sealed class PhotoService : IPhotoService
         }
     }
 
+    /// <summary>
+    /// 重新扫描轮换图目录，使程序外对图片的重命名/增删能被感知。
+    /// 文件名列表变化时「选择轮换图」菜单才能拿到真实存在的路径；
+    /// 仅当当前图对应文件发生变化时才重新解码，避免无谓的重复解码。
+    /// 由文件变化通知的防抖回调调用，不直接对 UI 暴露。
+    /// </summary>
+    public void SyncFiles()
+    {
+        string? previousCurrent = HasPhotos && _index < _files.Length ? _files[_index] : null;
+        bool wasEnabled = Enabled;
+
+        try
+        {
+            Directory.CreateDirectory(PhotoDirectory);
+            _files = Directory.GetFiles(PhotoDirectory, "*.png")
+                .OrderBy(path => path, StringComparer.Ordinal)
+                .ToArray();
+        }
+        catch
+        {
+            _files = [];
+        }
+
+        if (_files.Length == 0)
+        {
+            _index = 0;
+            Enabled = false;
+            _timer.Stop();
+            if (wasEnabled)
+            {
+                Changed?.Invoke(this, EventArgs.Empty);
+            }
+            return;
+        }
+
+        if (_index >= _files.Length)
+        {
+            _index = 0;
+        }
+
+        // 当前项文件被改名/替换后才重新解码；无变化时保持已解码的当前图不动。
+        string current = _files[_index];
+        if (!string.Equals(previousCurrent, current, StringComparison.Ordinal))
+        {
+            DecodeCurrent();
+        }
+    }
+
+    // ==== 文件夹变化监视 ====
+    // 目录可能在构造后才被创建，故采用惰性初始化，在首次需要时再挂监视器。
+    private void EnsureWatcher()
+    {
+        if (_watcher is not null)
+        {
+            return;
+        }
+
+        try
+        {
+            Directory.CreateDirectory(PhotoDirectory);
+            FileSystemWatcher watcher = new(PhotoDirectory, "*.png")
+            {
+                NotifyFilter = NotifyFilters.FileName,
+            };
+            watcher.Created += OnFolderChanged;
+            watcher.Deleted += OnFolderChanged;
+            watcher.Renamed += OnFolderChanged;
+            watcher.EnableRaisingEvents = true;
+            _watcher = watcher;
+        }
+        catch
+        {
+            // 目录不可创建/监视时静默降级：上传完成时的 Scan() 仍会刷新文件列表。
+        }
+    }
+
+    private void OnFolderChanged(object sender, FileSystemEventArgs e)
+    {
+        // FileSystemWatcher 回调在后台线程，切回 UI 线程做防抖合并；
+        // _uploading 只在 UI 线程的防抖回调里读取，避免跨线程访问。
+        _dispatcher.InvokeAsync(() =>
+        {
+            _syncDebounce.Stop();
+            _syncDebounce.Start();
+        });
+    }
+
+    private void OnSyncDebounce(object? sender, EventArgs e)
+    {
+        _syncDebounce.Stop();
+        if (_uploading)
+        {
+            return;
+        }
+
+        SyncFiles();
+        FilesChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void Dispose()
+    {
+        _timer.Stop();
+        _syncDebounce.Stop();
+        if (_watcher is not null)
+        {
+            _watcher.EnableRaisingEvents = false;
+            _watcher.Created -= OnFolderChanged;
+            _watcher.Deleted -= OnFolderChanged;
+            _watcher.Renamed -= OnFolderChanged;
+            _watcher.Dispose();
+            _watcher = null;
+        }
+    }
+
     public void SetEnabled(bool enabled)
     {
         if (enabled && !HasPhotos)
@@ -92,15 +228,7 @@ public sealed class PhotoService : IPhotoService
 
         Enabled = enabled;
         _config.SetPhotos(enabled);
-        if (enabled)
-        {
-            _timer.Interval = TimeSpan.FromSeconds(_config.PhotoInterval);
-            _timer.Start();
-        }
-        else
-        {
-            _timer.Stop();
-        }
+        SyncAutoRotation();
 
         if (enabled)
         {
@@ -116,12 +244,46 @@ public sealed class PhotoService : IPhotoService
     public void SetInterval(int seconds)
     {
         _config.SetPhotoInterval(seconds);
-        _timer.Interval = TimeSpan.FromSeconds(_config.PhotoInterval);
+        SyncAutoRotation();
+    }
+
+    /// <summary>只控制定时推进；关闭后图片模式、当前图片和手动「下一张」仍保持可用。</summary>
+    public void SetAutoRotation(bool enabled)
+    {
+        _config.SetPhotoAutoRotation(enabled);
+        SyncAutoRotation();
+    }
+
+    private void SyncAutoRotation()
+    {
+        if (Enabled && HasPhotos && _config.PhotoAutoRotation)
+        {
+            _timer.Interval = TimeSpan.FromSeconds(_config.PhotoInterval);
+            _timer.Start();
+        }
+        else
+        {
+            _timer.Stop();
+        }
     }
 
     /// <summary>
-    /// 切换到下一张轮换图：右键菜单「下一张图片」与定时轮换共用这一个入口，
-    /// 避免两条路径各自维护索引推进逻辑而出现行为分叉。
+    /// 按目录序号直接切换到指定轮换图；序号越界时忽略，避免误点菜单项导致索引错位。
+    /// </summary>
+    public void Select(int index)
+    {
+        if (!HasPhotos || index < 0 || index >= _files.Length || index == _index)
+        {
+            return;
+        }
+
+        _index = index;
+        DecodeCurrent();
+    }
+
+    /// <summary>
+    /// 切换到下一张轮换图：定时轮换共用这一个入口。
+    /// 随机轮换开启时从其余图片中随机取一张（多图时避开当前图），否则按目录顺序推进。
     /// </summary>
     public void Next()
     {
@@ -130,7 +292,16 @@ public sealed class PhotoService : IPhotoService
             return;
         }
 
-        _index = (_index + 1) % _files.Length;
+        if (_config.PhotoRandom && _files.Length > 1)
+        {
+            // 在剩余 N-1 张里随机取一个偏移再加一，既避开当前图也不会停留在同一张。
+            _index = (_index + 1 + Random.Shared.Next(_files.Length - 1)) % _files.Length;
+        }
+        else
+        {
+            _index = (_index + 1) % _files.Length;
+        }
+
         DecodeCurrent();
     }
 
@@ -138,27 +309,38 @@ public sealed class PhotoService : IPhotoService
     {
         int saved = 0;
         Directory.CreateDirectory(PhotoDirectory);
+        EnsureWatcher();
 
-        // 先扫一次目录确定起始编号，上传过程中递增，避免每张图都重扫目录。
-        int index = 1;
-        while (File.Exists(Path.Combine(PhotoDirectory, $"{index:D2}.png")))
+        // 上传期间忽略文件监视事件：写文件会连发 Created/Changed，
+        // 由方法末尾的 Scan() 统一刷新，避免防抖计时器与上传流程互相争抢。
+        _uploading = true;
+        try
         {
-            index++;
-        }
-
-        foreach (string file in files)
-        {
-            try
+            // 先扫一次目录确定起始编号，上传过程中递增，避免每张图都重扫目录。
+            int index = 1;
+            while (File.Exists(Path.Combine(PhotoDirectory, $"{index:D2}.png")))
             {
-                string target = Path.Combine(PhotoDirectory, $"{index:D2}.png");
                 index++;
-                await Task.Run(() => CropAndSave(file, target));
-                saved++;
             }
-            catch
+
+            foreach (string file in files)
             {
-                // 单张失败不影响其余图片。
+                try
+                {
+                    string target = Path.Combine(PhotoDirectory, $"{index:D2}.png");
+                    index++;
+                    await Task.Run(() => CropAndSave(file, target));
+                    saved++;
+                }
+                catch
+                {
+                    // 单张失败不影响其余图片。
+                }
             }
+        }
+        finally
+        {
+            _uploading = false;
         }
 
         Scan();

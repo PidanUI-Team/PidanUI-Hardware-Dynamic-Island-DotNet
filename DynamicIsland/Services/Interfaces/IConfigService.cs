@@ -8,6 +8,8 @@ public interface IConfigService
     string Theme { get; }
     bool Photos { get; }
     int PhotoInterval { get; }
+    bool PhotoAutoRotation { get; }
+    bool PhotoRandom { get; }
     int RefreshInterval { get; }
     bool Topmost { get; }
 
@@ -26,6 +28,8 @@ public interface IConfigService
     void SetTheme(string theme);
     void SetPhotos(bool enabled);
     void SetPhotoInterval(int seconds);
+    void SetPhotoAutoRotation(bool enabled);
+    void SetPhotoRandom(bool enabled);
     void SetRefreshInterval(int seconds);
     void SetTopmost(bool enabled);
     void SetSilentRestart(bool enabled);

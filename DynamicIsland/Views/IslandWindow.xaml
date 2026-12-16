@@ -78,15 +78,21 @@
                             <ColumnDefinition Width="54" />
                         </Grid.ColumnDefinitions>
 
-                        <Grid Grid.Column="0" VerticalAlignment="Center" Height="38">
+                        <!-- Logo 区域不参与 Tab 导航，焦点只留给设置按钮。 -->
+                        <Grid Grid.Column="0" VerticalAlignment="Center" Height="38"
+                              KeyboardNavigation.TabNavigation="None" Focusable="False">
                             <Image Source="pack://application:,,,/Resources/avatar.png"
-                                   Width="30" Height="30" HorizontalAlignment="Right" Margin="0,0,22,0" />
+                                   Width="30" Height="30" HorizontalAlignment="Right" Margin="0,0,22,0"
+                                   Focusable="False" />
                         </Grid>
 
+                        <!-- 监控项（圆环 + 文本）整体退出 Tab 导航链。 -->
                         <ItemsControl Grid.Column="1"
                                       ItemsSource="{Binding Columns}"
                                       VerticalAlignment="Center"
-                                      HorizontalAlignment="Center">
+                                      HorizontalAlignment="Center"
+                                      KeyboardNavigation.TabNavigation="None"
+                                      Focusable="False">
                             <ItemsControl.ItemsPanel>
                                 <ItemsPanelTemplate>
                                     <StackPanel Orientation="Horizontal" />
@@ -115,11 +121,14 @@
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
 
+                        <!-- 唯一保留的 Tab 焦点：设置按钮。 -->
                         <Button x:Name="GearButton"
                                 Grid.Column="2"
                                 Width="34" Height="34"
                                 Style="{StaticResource GearButtonStyle}"
                                 Cursor="Hand"
+                                Focusable="True"
+                                KeyboardNavigation.IsTabStop="True"
                                 Command="{Binding OpenSettingsCommand}"
                                 ToolTip="设置">
                             <Image Source="pack://application:,,,/Resources/gear_sticker.png"
