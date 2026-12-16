@@ -385,6 +385,8 @@ public partial class IslandWindow : Window
     /// </summary>
     private void RefreshSelectPhotoMenu(MenuItem selectPhotoMenu)
     {
+        // 文件列表由 PhotoService 的文件监视器在变化时同步（通过 FilesChanged 通知 VM），
+        // 这里只按 VM 的最新数据重建菜单，避免每次打开都轮询磁盘。
         selectPhotoMenu.Items.Clear();
         IReadOnlyList<string> names = _viewModel.PhotoNames;
         int current = _viewModel.CurrentPhotoIndex;

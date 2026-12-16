@@ -3,7 +3,7 @@ using System.Windows.Media;
 namespace DynamicIsland.Services.Interfaces;
 
 /// <summary>外部轮播图服务：扫描、切换、上传与交叉淡化使用。</summary>
-public interface IPhotoService
+public interface IPhotoService : IDisposable
 {
     bool Enabled { get; }
     bool HasPhotos { get; }
@@ -14,7 +14,14 @@ public interface IPhotoService
     IReadOnlyList<string> PhotoNames { get; }
     ImageSource? CurrentImage { get; }
     event EventHandler? Changed;
+    /// <summary>轮换图文件夹内容（新增/删除/重命名）发生变化时触发。</summary>
+    event EventHandler? FilesChanged;
     void Scan();
+    /// <summary>
+    /// 重新扫描文件名列表，使程序外对轮换图的重命名/增删能被感知；
+    /// 仅当当前图路径变化时重新解码，供文件变化通知内部调用。
+    /// </summary>
+    void SyncFiles();
     void SetEnabled(bool enabled);
     void SetInterval(int seconds);
     void SetAutoRotation(bool enabled);

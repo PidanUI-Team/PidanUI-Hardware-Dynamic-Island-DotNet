@@ -73,6 +73,7 @@ public sealed partial class IslandViewModel : ObservableObject
         };
         _theme.ThemeChanged += (_, _) => ApplyTheme();
         _photo.Changed += (_, _) => ApplyPhoto();
+        _photo.FilesChanged += OnPhotoFilesChanged;
         _config.Changed += (_, _) => OnConfigChanged();
 
         BuildColumns();
@@ -419,6 +420,17 @@ public sealed partial class IslandViewModel : ObservableObject
     [RelayCommand]
     private void SelectPhoto(int index) => _photo.Select(index);
 
+    /// <summary>
+    /// 轮换图文件夹内容变化的通知入口：服务已完成同步，这里刷新菜单数据并记日志。
+    /// 「选择轮换图」子菜单在打开时按这些最新数据重建。
+    /// </summary>
+    private void OnPhotoFilesChanged(object? sender, EventArgs e)
+    {
+        OnPropertyChanged(nameof(PhotoNames));
+        OnPropertyChanged(nameof(CurrentPhotoIndex));
+        _log.Info($"轮换图文件夹内容变化，已同步 {_photo.Count} 张图片");
+    }
+
     [RelayCommand]
     private void UploadPhotos() => UploadRequested?.Invoke();
 
@@ -729,5 +741,6 @@ public sealed partial class IslandViewModel : ObservableObject
     public void Dispose()
     {
         _sampling.SampleUpdated -= OnSampleUpdated;
+        _photo.FilesChanged -= OnPhotoFilesChanged;
     }
 }
