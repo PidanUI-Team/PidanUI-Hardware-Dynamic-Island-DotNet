@@ -10,7 +10,7 @@ public interface IPhotoService
     int Count { get; }
     /// <summary>当前轮换图的目录序号，供「选择轮换图」标记当前项。</summary>
     int CurrentIndex { get; }
-    /// <summary>全部轮换图的展示名（文件名），顺序与目录序号一致。</summary>
+    /// <summary>全部轮换图的展示名（文件名去掉末尾 .png，空则回退为目录索引），顺序与目录序号一致。</summary>
     IReadOnlyList<string> PhotoNames { get; }
     ImageSource? CurrentImage { get; }
     event EventHandler? Changed;

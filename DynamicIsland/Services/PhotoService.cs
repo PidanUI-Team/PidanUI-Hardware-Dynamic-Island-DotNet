@@ -39,9 +39,17 @@ public sealed class PhotoService : IPhotoService
     public int Count => _files.Length;
     public int CurrentIndex => HasPhotos ? _index : -1;
 
-    /// <summary>轮换图展示名，顺序与目录序号一致，供「选择轮换图」菜单使用。</summary>
-    public IReadOnlyList<string> PhotoNames
-        => _files.Select(path => Path.GetFileNameWithoutExtension(path)).ToArray();
+    /// <summary>
+    /// 轮换图展示名：取文件名去掉末尾 .png，结果为空（如文件名本身是 "png.png"）时退化为显示目录索引。
+    /// 顺序与目录序号一致，供「选择轮换图」菜单使用。
+    /// </summary>
+    public IReadOnlyList<string> PhotoNames => _files
+        .Select((path, index) =>
+        {
+            string name = Path.GetFileName(path).TrimEnd(".png").ToString();
+            return string.IsNullOrEmpty(name) ? index.ToString() : name;
+        })
+        .ToArray();
 
     /// <summary>已解码的当前图（冻结）；后台解码完成后通过 Changed 通知刷新。</summary>
     public ImageSource? CurrentImage => _currentImage;
