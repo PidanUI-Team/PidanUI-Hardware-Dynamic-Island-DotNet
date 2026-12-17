@@ -239,7 +239,7 @@ public partial class IslandWindow : Window
         menu.Items.Add(themeMenu);
 
         // 轮换图集合会随上传/删除变化，打开菜单时按最新列表重建并对勾当前图。
-        MenuItem selectPhotoMenu = new() { Header = "选择轮换图" };
+        MenuItem selectPhotoMenu = new() { Header = "选择背景图" };
 
         // 频率/主题/GPU 的对勾都取自 VM 状态，无法直接绑定，统一在每次打开菜单时同步。
         menu.Opened += (_, _) =>
@@ -286,7 +286,7 @@ public partial class IslandWindow : Window
         topmost.Command = _viewModel.ToggleTopmostCommand;
         menu.Items.Add(topmost);
 
-        MenuItem photoRotate = new() { Header = "图片轮换", IsCheckable = true };
+        MenuItem photoRotate = new() { Header = "图片背景", IsCheckable = true };
 
         // 勾选状态只跟随 VM，不再双向绑定：绑定会绕过命令直接把 PhotoOn 改成目标值，
         // 命令再读 IsChecked 时已经被绑定期改过一次，容易出现"点了没反应/反着来"。
@@ -311,7 +311,7 @@ public partial class IslandWindow : Window
         menu.Items.Add(Menu("重置灵动岛位置", _viewModel.ResetPositionCommand));
         menu.Items.Add(Menu("更多设置…", _viewModel.OpenSettingsCommand));
         menu.Items.Add(new Separator());
-        menu.Items.Add(Menu("上传轮换图…", _viewModel.UploadPhotosCommand));
+        menu.Items.Add(Menu("上传背景图…", _viewModel.UploadPhotosCommand));
         menu.Items.Add(selectPhotoMenu);
         MenuItem nextPhoto = Menu("下一张图片", _viewModel.NextPhotoCommand);
         nextPhoto.SetBinding(MenuItem.IsEnabledProperty,
@@ -380,7 +380,7 @@ public partial class IslandWindow : Window
     }
 
     /// <summary>
-    /// 重建「选择轮换图」子菜单：按目录顺序列出全部图片并对勾当前图，
+    /// 重建「选择背景图」子菜单：按目录顺序列出全部图片并对勾当前图，
     /// 点击任一项直接用 SelectPhotoCommand 跳到该张。
     /// </summary>
     private void RefreshSelectPhotoMenu(MenuItem selectPhotoMenu)

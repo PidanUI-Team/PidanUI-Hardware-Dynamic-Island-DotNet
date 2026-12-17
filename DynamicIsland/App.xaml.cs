@@ -116,7 +116,6 @@ public partial class App : Application
         tray.Initialize(
             () => Dispatcher.Invoke(() => _viewModel.RestoreFromTrayCommand.Execute(null)),
             () => Dispatcher.Invoke(OpenSettings),
-            () => Dispatcher.Invoke(OpenUploadDialog),
             () => Dispatcher.Invoke(ExitApplication));
 
         _services.GetRequiredService<ISamplingService>().Start();
@@ -714,7 +713,7 @@ public partial class App : Application
             {
                 Multiselect = true,
                 Filter = "图片|*.png;*.jpg;*.jpeg;*.bmp;*.webp;*.gif",
-                Title = "选择轮换图",
+                Title = "选择背景图",
             };
 
             if (dialog.ShowDialog() != true)
