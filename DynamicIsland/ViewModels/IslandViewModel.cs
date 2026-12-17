@@ -124,21 +124,7 @@ public sealed partial class IslandViewModel : ObservableObject
     partial void OnPhotoOnChanged(bool value) => OnPropertyChanged(nameof(CanChangeTheme));
 
     /// <summary>是否定时切换图片；关闭后仍保留当前图片并支持手动切换。</summary>
-    public bool PhotoAutoRotation
-    {
-        get => _config.PhotoAutoRotation;
-        set
-        {
-            if (_config.PhotoAutoRotation == value)
-            {
-                return;
-            }
-
-            _config.SetPhotoAutoRotation(value);
-            OnPropertyChanged();
-            _log.Info($"自动轮换已{(value ? "开启" : "禁用")}");
-        }
-    }
+    public bool PhotoAutoRotation => _config.PhotoAutoRotation;
 
     [ObservableProperty] private ThemePalette palette = ThemeCatalog.Dark;
     [ObservableProperty] private ImageSource? panelImage;
@@ -399,8 +385,24 @@ public sealed partial class IslandViewModel : ObservableObject
     [RelayCommand]
     private void SetPhotoAutoRotation(bool enabled)
     {
-        PhotoAutoRotation = enabled;
-        _photo.SetAutoRotation(enabled);
+        if (_config.PhotoAutoRotation == enabled)
+        {
+            return;
+        }
+
+        _config.SetPhotoAutoRotation(enabled);
+        // 「禁用自动轮换」复用图片轮换冻结机制，不再另写一套定时器启停逻辑。
+        if (enabled)
+        {
+            _photo.Resume(PhotoFreezeReason.AutoRotation);
+        }
+        else
+        {
+            _photo.Freeze(PhotoFreezeReason.AutoRotation);
+        }
+
+        OnPropertyChanged(nameof(PhotoAutoRotation));
+        _log.Info($"自动轮换已{(enabled ? "开启" : "禁用")}");
     }
 
     /// <summary>是否随机切换下一张轮换图；关闭时按目录顺序推进。</summary>
@@ -498,7 +500,7 @@ public sealed partial class IslandViewModel : ObservableObject
         // 窗口看不见时没人看数值，继续采样只是白烧 CPU；冻结比 Stop/Start 便宜，且读数会定格。
         FreezeSampling("灵动岛收起为托盘图标");
         // 窗口隐藏时同步冻结图片轮换：停止定时推进与后台解码，避免不可见时继续解 1200px PNG。
-        _photo.Freeze();
+        _photo.Freeze(PhotoFreezeReason.Hidden);
         _tray.Show();
         _log.Info("灵动岛已收起为托盘图标");
     }
@@ -509,7 +511,7 @@ public sealed partial class IslandViewModel : ObservableObject
         Collapsed = false;
         _tray.Hide();
         ResumeSampling("灵动岛从托盘恢复");
-        _photo.Resume();
+        _photo.Resume(PhotoFreezeReason.Hidden);
         _log.Info("灵动岛已从托盘恢复");
         ShowRequested?.Invoke();
     }

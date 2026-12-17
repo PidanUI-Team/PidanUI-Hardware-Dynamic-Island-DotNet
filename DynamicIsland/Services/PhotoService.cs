@@ -21,13 +21,30 @@ public sealed class PhotoService : IPhotoService
     private readonly DispatcherTimer _syncDebounce;
     private FileSystemWatcher? _watcher;
     private bool _uploading;
-    // 冻结状态：窗口隐藏时停在当前图，不轮换也不启动解码，恢复时补解码。
-    private bool _frozen;
+    // 冻结原因按位记录：隐藏与禁用自动轮换互不覆盖，统一控制定时器，避免两套启停逻辑。
+    private FreezeReason _freezeReasons;
     private string[] _files = [];
     private int _index;
     // 解码代次：慢图解码完成时若已切换到下一张，直接丢弃，不覆盖当前图。
     private int _decodeGeneration;
     private ImageSource? _currentImage;
+
+    [Flags]
+    private enum FreezeReason
+    {
+        None = 0,
+        Hidden = 1,
+        AutoRotation = 2,
+    }
+
+    private bool IsFrozen => _freezeReasons != FreezeReason.None;
+    private bool IsHiddenFrozen => (_freezeReasons & FreezeReason.Hidden) != 0;
+
+    private static FreezeReason ToMask(PhotoFreezeReason reason) => reason switch
+    {
+        PhotoFreezeReason.Hidden => FreezeReason.Hidden,
+        _ => FreezeReason.AutoRotation,
+    };
 
     // 文件排序：纯数字文件名按数值比较，保证 100.png 排在 99.png 之后而不是按字符串落到 10.png 与 11.png 之间；
     // 其余文件名（用户自行放入的）仍按 Ordinal 排序。
@@ -60,6 +77,12 @@ public sealed class PhotoService : IPhotoService
             TimeSpan.FromSeconds(config.PhotoInterval), DispatcherPriority.Background, OnTick, dispatcher);
         _syncDebounce = new DispatcherTimer(
             TimeSpan.FromMilliseconds(200), DispatcherPriority.Background, OnSyncDebounce, dispatcher);
+        // 配置已禁用自动轮换时从启动起就冻结定时推进；仍正常解码并显示当前图。
+        if (!config.PhotoAutoRotation)
+        {
+            _freezeReasons |= FreezeReason.AutoRotation;
+        }
+
         EnsureWatcher();
     }
 
@@ -109,7 +132,7 @@ public sealed class PhotoService : IPhotoService
         {
             _index = 0;
             Enabled = false;
-            _timer.Stop();
+            SyncAutoRotation();
         }
         else if (_index >= _files.Length)
         {
@@ -152,7 +175,7 @@ public sealed class PhotoService : IPhotoService
         {
             _index = 0;
             Enabled = false;
-            _timer.Stop();
+            SyncAutoRotation();
             if (wasEnabled)
             {
                 Changed?.Invoke(this, EventArgs.Empty);
@@ -282,16 +305,10 @@ public sealed class PhotoService : IPhotoService
         SyncAutoRotation();
     }
 
-    /// <summary>只控制定时推进；关闭后图片模式、当前图片和手动「下一张」仍保持可用。</summary>
-    public void SetAutoRotation(bool enabled)
-    {
-        _config.SetPhotoAutoRotation(enabled);
-        SyncAutoRotation();
-    }
-
     private void SyncAutoRotation()
     {
-        if (!_frozen && Enabled && HasPhotos && _config.PhotoAutoRotation)
+        // 定时器的唯一启停入口：冻结原因（隐藏/禁用自动轮换）与可用状态都收敛到此判断。
+        if (!IsFrozen && Enabled && HasPhotos)
         {
             _timer.Interval = TimeSpan.FromSeconds(_config.PhotoInterval);
             _timer.Start();
@@ -302,32 +319,37 @@ public sealed class PhotoService : IPhotoService
         }
     }
 
-    public void Freeze()
+    public void Freeze(PhotoFreezeReason reason)
     {
-        if (_frozen)
+        FreezeReason mask = ToMask(reason);
+        if ((_freezeReasons & mask) != 0)
         {
             return;
         }
 
-        _frozen = true;
-        _timer.Stop();
-        _syncDebounce.Stop();
-        // 让冻结期间在途的解码结果直接作废，避免冻结后还回 UI 线程写图。
-        _decodeGeneration++;
+        _freezeReasons |= mask;
+        SyncAutoRotation();
+        if (reason == PhotoFreezeReason.Hidden)
+        {
+            _syncDebounce.Stop();
+            // 让冻结期间在途的解码结果直接作废，避免隐藏后还回 UI 线程写图。
+            _decodeGeneration++;
+        }
     }
 
-    public void Resume()
+    public void Resume(PhotoFreezeReason reason)
     {
-        if (!_frozen)
+        FreezeReason mask = ToMask(reason);
+        if ((_freezeReasons & mask) == 0)
         {
             return;
         }
 
-        _frozen = false;
+        _freezeReasons &= ~mask;
         SyncAutoRotation();
-        // 冻结期间文件可能被替换、删空或重新放入，恢复后按当前状态补一次解码。
-        if (Enabled && HasPhotos)
+        if (reason == PhotoFreezeReason.Hidden && Enabled && HasPhotos)
         {
+            // 隐藏期间文件可能被替换、删空或重新放入，恢复后按当前状态补一次解码。
             DecodeCurrent();
         }
     }
@@ -470,8 +492,8 @@ public sealed class PhotoService : IPhotoService
             return;
         }
 
-        // 冻结期间不启动解码；Resume 会按当前状态补解一次。
-        if (_frozen)
+        // 隐藏冻结期间不启动解码（禁用自动轮换只停定时推进，仍允许显示与手动切换）。
+        if (IsHiddenFrozen)
         {
             return;
         }
@@ -520,7 +542,7 @@ public sealed class PhotoService : IPhotoService
     /// </summary>
     private void OnTick(object? sender, EventArgs e)
     {
-        if (Enabled && !_frozen)
+        if (Enabled && !IsFrozen)
         {
             Next();
         }

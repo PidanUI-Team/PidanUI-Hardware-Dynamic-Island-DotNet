@@ -2,6 +2,15 @@ using System.Windows.Media;
 
 namespace DynamicIsland.Services.Interfaces;
 
+/// <summary>轮换图冻结原因：不同原因互不覆盖，全部解除后才会恢复自动轮换。</summary>
+public enum PhotoFreezeReason
+{
+    /// <summary>灵动岛收起为托盘隐藏：停止轮换与后台解码。</summary>
+    Hidden,
+    /// <summary>设置中禁用自动轮换：只停止定时推进，当前图与手动切换保持可用。</summary>
+    AutoRotation,
+}
+
 /// <summary>外部轮播图服务：扫描、切换、上传与交叉淡化使用。</summary>
 public interface IPhotoService : IDisposable
 {
@@ -24,13 +33,13 @@ public interface IPhotoService : IDisposable
     void SyncFiles();
     void SetEnabled(bool enabled);
     void SetInterval(int seconds);
-    void SetAutoRotation(bool enabled);
     /// <summary>
-    /// 冻结轮换：停在当前图片，不推进索引、不启动解码；供灵动岛隐藏（收起为托盘）时省掉后台开销。
+    /// 冻结轮换：按原因记录冻结状态，同一时间可叠加多个原因，全部解除后才会恢复自动轮换。
+    /// 隐藏原因会连同后台解码一起暂停；禁用自动轮换原因只停止定时推进，当前图与手动切换仍可用。
     /// </summary>
-    void Freeze();
-    /// <summary>解除冻结：按当前启用状态与配置恢复自动轮换，并补解冻期间错过的解码。</summary>
-    void Resume();
+    void Freeze(PhotoFreezeReason reason);
+    /// <summary>解除指定原因的冻结：全部解除后按当前启用状态恢复自动轮换，并补解冻期间错过的解码。</summary>
+    void Resume(PhotoFreezeReason reason);
     /// <summary>按目录序号直接切换到指定轮换图。</summary>
     void Select(int index);
     void Next();
