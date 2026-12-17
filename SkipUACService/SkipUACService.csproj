@@ -6,13 +6,17 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <AssemblyName>SkipUACService</AssemblyName>
+    <AssemblyName>PDUIHWDI_SkipUACService</AssemblyName>
     <RootNamespace>SkipUACService</RootNamespace>
     <!-- 当前使用反射式 System.Text.Json 序列化，尚未适配剪裁和 Native AOT。 -->
     <IsTrimmable>false</IsTrimmable>
     <IsAotCompatible>false</IsAotCompatible>
     <PublishTrimmed>false</PublishTrimmed>
     <PublishAot>false</PublishAot>
+	<AssemblyTitle>UAC 跳过服务进程</AssemblyTitle>
+	<AssemblyVersion>1.0.0.0</AssemblyVersion>
+	<Company>PidanUI Team</Company>
+	<Copyright>2026 PidanUI Team</Copyright>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.0" />

@@ -4,6 +4,7 @@ using System.IO.Pipes;
 using System.Security.Principal;
 using System.ServiceProcess;
 using System.Text;
+using DynamicIsland.Models;
 using DynamicIsland.Services.Interfaces;
 using SkipUACService;
 
@@ -65,15 +66,15 @@ public sealed class SkipUacService : ISkipUacService
 
             if (enabled)
             {
-                string servicePath = Path.Combine(AppContext.BaseDirectory, "SkipUACService.exe");
+                string servicePath = Path.Combine(AppContext.BaseDirectory, AppConstants.skipUacServiceName);
                 if (!File.Exists(servicePath))
                 {
-                    throw new FileNotFoundException("未找到 SkipUACService.exe，请确认服务程序已随主程序发布", servicePath);
+                    throw new FileNotFoundException($"未找到 {AppConstants.skipUacServiceName}，请确认服务程序已随主程序发布", servicePath);
                 }
                 if (!IsInstalled)
                 {
                     RunSc("create", ServiceSettings.ServiceName, "binPath=", $"\"{servicePath}\"",
-                        "start=", "auto", "DisplayName=", "PidanUI Skip UAC Service");
+                        "start=", "auto", "DisplayName=", "PidanUI Dynamic Island Skip UAC Service");
                 }
                 using ServiceController? controller = QueryService();
                 if (controller is not null && controller.Status != ServiceControllerStatus.Running)

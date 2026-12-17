@@ -49,7 +49,7 @@
   <!-- Windows 服务需要独立的 runtimeconfig/deps，随主程序一起发布以便直接注册运行。 -->
   <Target Name="CopySkipUacRuntimeFiles" AfterTargets="Build;Publish">
     <ItemGroup>
-      <SkipUacRuntimeFiles Include="$(OutDir)SkipUACService.runtimeconfig.json;$(OutDir)SkipUACService.deps.json" />
+      <SkipUacRuntimeFiles Include="$(OutDir)PDUIHWDI_SkipUACService.runtimeconfig.json;$(OutDir)PDUIHWDI_SkipUACService.deps.json" />
     </ItemGroup>
     <Copy SourceFiles="@(SkipUacRuntimeFiles)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
   </Target>
