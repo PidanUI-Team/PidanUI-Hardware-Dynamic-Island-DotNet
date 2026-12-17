@@ -5,7 +5,7 @@ namespace SkipUACService;
 
 public sealed class ServiceSettings
 {
-    public const string ServiceName = "SkipUACService";
+    public const string ServiceName = "PidanUI_DynamicIsland_SkipUACService";
     public const string PipeName = "PidanUI.SkipUACService.Launcher";
     public static string DirectoryPath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "PidanUI", "SkipUACService");
