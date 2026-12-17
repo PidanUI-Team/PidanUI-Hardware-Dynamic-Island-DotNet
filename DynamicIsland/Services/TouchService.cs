@@ -31,9 +31,9 @@ public static class TouchService
         }
 
         bool enabled = (bool)e.NewValue;
-        // 垂直拖动由 ScrollViewer 平移并负责边界/惯性；横向仍交给内容或外层处理。
+        // 垂直拖动由 ScrollViewer 原生平移并负责边界/惯性；横向仍交给内容或外层处理。
+        // 只设置 PanningMode，不再同时开启 IsManipulationEnabled：
+        // 后者会让 ScrollViewer 参与 Manipulation 路由，触屏下可能抢走子级输入框的光标定位与文本选择。
         viewer.PanningMode = enabled ? PanningMode.VerticalOnly : PanningMode.None;
-        // 允许 WPF Manipulation 事件参与，兼容未暴露 PanningMode 的模板/自定义控件。
-        viewer.IsManipulationEnabled = enabled;
     }
 }

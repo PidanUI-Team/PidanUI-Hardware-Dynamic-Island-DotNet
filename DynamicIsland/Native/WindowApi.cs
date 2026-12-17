@@ -31,10 +31,6 @@ internal static partial class WindowApi
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static partial bool IsIconic(nint window);
 
-    [LibraryImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
-    [UnmanagedCallConv(CallConvs = [typeof(CallConvStdcall)])]
-    internal static partial nint GetWindowLongPtr(nint window, int index);
-
     [LibraryImport("user32.dll", EntryPoint = "CreateRoundRectRgn")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvStdcall)])]
     internal static partial nint CreateRoundRectRgn(int left, int top, int right, int bottom, int width, int height);
@@ -56,14 +52,8 @@ internal static partial class WindowApi
             return;
         }
 
-        // 置顶窗口本就在最上层，不再争抢焦点。
-        const int GwlExStyle = -20;
-        const long WsExTopmost = 0x00000008L;
-        if (((long)GetWindowLongPtr(window, GwlExStyle) & WsExTopmost) != 0)
-        {
-            return;
-        }
-
+        // 置顶窗口同样需要切到前台：仅设置 WS_EX_TOPMOST 只保证 Z 序层级，
+        // 窗口未激活或被其他置顶窗口盖住时，第二实例激活仍要 SetForegroundWindow 才会真正置前。
         if (IsIconic(window))
         {
             _ = ShowWindowAsync(window, 9); // SW_RESTORE
