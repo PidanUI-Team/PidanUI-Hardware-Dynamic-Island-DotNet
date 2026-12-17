@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
-using System.Security.Principal;
 using System.Threading;
 using System.Windows;
 using System.Windows.Threading;
@@ -54,13 +53,6 @@ public partial class App : Application
     {
         base.OnStartup(e);
 
-        // 配置写在程序目录；目录不可写时提权重启一次（用户取消 UAC 则继续运行）。
-        if (!IsAdministrator() && !CanWriteProgramDirectory() && TryRestartElevated())
-        {
-            Shutdown();
-            return;
-        }
-
         // 提前创建激活事件，避免主实例取得互斥体后尚未建好窗口时漏掉激活请求。
         _activationEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ActivationEventName);
 
@@ -87,6 +79,7 @@ public partial class App : Application
         services.AddSingleton<ISamplingService, SamplingService>();
         services.AddSingleton<IDeviceInfoService, DeviceInfoService>();
         services.AddSingleton<IAutoStartService, AutoStartService>();
+        services.AddSingleton<ISkipUacService, SkipUacService>();
         services.AddSingleton<IPhotoService, PhotoService>();
         services.AddSingleton<IErrorReportService, ErrorReportService>();
         services.AddSingleton<ITrayService, TrayService>();
@@ -105,6 +98,13 @@ public partial class App : Application
         // 自启动脚本迁移必须在创建 IslandViewModel 之前完成：
         // VM 构造时就会读 AutoStart 状态，迁移晚了界面会显示迁移前的旧值。
         _services.GetRequiredService<IAutoStartService>().MigrateLegacyVbs();
+
+        ISkipUacService skipUac = _services.GetRequiredService<ISkipUacService>();
+        if (!skipUac.IsAdministrator && skipUac.TryLaunchAndExit())
+        {
+            Shutdown();
+            return;
+        }
 
         _viewModel = _services.GetRequiredService<IslandViewModel>();
         _viewModel.OpenSettingsRequested += OpenSettings;
@@ -155,58 +155,6 @@ public partial class App : Application
 
         ReleaseSingleInstanceMutex();
         base.OnExit(e);
-    }
-
-    // ==== 权限与提权 ====
-    private static bool IsAdministrator()
-    {
-        using WindowsIdentity identity = WindowsIdentity.GetCurrent();
-        return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
-    }
-
-    private static bool CanWriteProgramDirectory()
-    {
-        try
-        {
-            string probe = Path.Combine(AppContext.BaseDirectory, $".write-probe-{Environment.ProcessId}.tmp");
-            File.WriteAllText(probe, string.Empty);
-            File.Delete(probe);
-            return true;
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
-    private static bool TryRestartElevated()
-    {
-        string? executable = Environment.ProcessPath;
-        if (string.IsNullOrEmpty(executable))
-        {
-            return false;
-        }
-
-        try
-        {
-            ProcessStartInfo start = new(executable)
-            {
-                UseShellExecute = true,
-                Verb = "runas",
-                WorkingDirectory = AppContext.BaseDirectory,
-            };
-            _ = Process.Start(start);
-            return true;
-        }
-        catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
-        {
-            // 用户取消 UAC，不反复弹窗。
-            return false;
-        }
-        catch
-        {
-            return false;
-        }
     }
 
     // ==== 单实例 ====

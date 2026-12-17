@@ -22,6 +22,7 @@ public sealed partial class IslandViewModel : ObservableObject
     private readonly IPhotoService _photo;
     private readonly IScaleService _scale;
     private readonly IAutoStartService _autoStart;
+    private readonly ISkipUacService _skipUac;
     private readonly IErrorReportService _error;
     private readonly ILogService _log;
     private readonly ITrayService _tray;
@@ -40,6 +41,7 @@ public sealed partial class IslandViewModel : ObservableObject
         IPhotoService photo,
         IScaleService scale,
         IAutoStartService autoStart,
+        ISkipUacService skipUac,
         IErrorReportService error,
         ILogService log,
         ITrayService tray,
@@ -52,6 +54,7 @@ public sealed partial class IslandViewModel : ObservableObject
         _photo = photo;
         _scale = scale;
         _autoStart = autoStart;
+        _skipUac = skipUac;
         _error = error;
         _log = log;
         _tray = tray;
@@ -96,6 +99,11 @@ public sealed partial class IslandViewModel : ObservableObject
         _sampling.Interval = TimeSpan.FromSeconds(RefreshSeconds);
         PhotoIntervalSeconds = _config.PhotoInterval;
         AutoStart = _autoStart.IsEnabled;
+        if (AutoStart)
+        {
+            _skipUac.SetEnabled(true);
+        }
+        RefreshSkipUacState();
 
         UpdateScale();
         RefreshUsableGpuIndices();
@@ -343,12 +351,43 @@ public sealed partial class IslandViewModel : ObservableObject
         _log.Info($"刷新频率调整为 {seconds} 秒");
     }
 
+    /// <summary>仅管理员可修改服务；开机自启动开启时服务必须保持启用。</summary>
+    public bool CanConfigureSkipUac => _skipUac.IsAdministrator && !AutoStart;
+
+    public bool SkipUac
+    {
+        get => AutoStart || _skipUac.IsEnabled;
+        set
+        {
+            if (!CanConfigureSkipUac || value == SkipUac)
+            {
+                return;
+            }
+            _skipUac.SetEnabled(value);
+            RefreshSkipUacState();
+        }
+    }
+
+    public string SkipUacStatus => _skipUac.StatusMessage;
+
+    private void RefreshSkipUacState()
+    {
+        OnPropertyChanged(nameof(CanConfigureSkipUac));
+        OnPropertyChanged(nameof(SkipUac));
+        OnPropertyChanged(nameof(SkipUacStatus));
+    }
+
     [RelayCommand]
     private void ToggleAutoStart()
     {
         bool enable = !AutoStart;
         _autoStart.SetEnabled(enable);
         AutoStart = _autoStart.IsEnabled;
+        if (AutoStart)
+        {
+            _skipUac.SetEnabled(true);
+        }
+        RefreshSkipUacState();
         _log.Info($"开机自启动已{(enable ? "开启" : "关闭")}");
     }
 

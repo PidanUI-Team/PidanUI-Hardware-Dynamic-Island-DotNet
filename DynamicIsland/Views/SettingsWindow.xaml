@@ -93,6 +93,13 @@
                             <StackPanel Margin="0,8,0,0">
                                 <CheckBox Content="开机自启动" IsChecked="{Binding AutoStart}"
                                           Foreground="{Binding Palette.Text}" />
+                                <CheckBox Margin="0,8,0,0" Content="跳过 UAC 弹窗（服务）"
+                                          IsChecked="{Binding SkipUac}" IsEnabled="{Binding CanConfigureSkipUac}"
+                                          Foreground="{Binding Palette.Text}"
+                                          ToolTip="仅在以管理员身份运行时可用；开启开机自启动后强制启用" />
+                                <TextBlock Margin="16,3,0,0" Text="{Binding SkipUacStatus}"
+                                           FontSize="10" Foreground="{Binding Palette.Muted}"
+                                           TextWrapping="Wrap" />
                                 <CheckBox Content="出错时静默重启" IsChecked="{Binding SilentRestart}"
                                           Margin="0,8,0,0" Foreground="{Binding Palette.Text}" />
                                 <TextBlock Text="遇到无法恢复的错误时不询问，直接重启"

@@ -74,6 +74,15 @@ public sealed partial class SettingsViewModel : ObservableObject
                 break;
             case nameof(IslandViewModel.AutoStart):
                 OnPropertyChanged(nameof(AutoStart));
+                OnPropertyChanged(nameof(CanConfigureSkipUac));
+                OnPropertyChanged(nameof(SkipUac));
+                break;
+            case nameof(IslandViewModel.CanConfigureSkipUac):
+                OnPropertyChanged(nameof(CanConfigureSkipUac));
+                break;
+            case nameof(IslandViewModel.SkipUac):
+                OnPropertyChanged(nameof(SkipUac));
+                OnPropertyChanged(nameof(SkipUacStatus));
                 break;
             case nameof(IslandViewModel.IsTopmost):
                 OnPropertyChanged(nameof(IsTopmost));
@@ -282,6 +291,15 @@ public sealed partial class SettingsViewModel : ObservableObject
                 ToggleAutoStartCommand.Execute(null);
             }
         }
+    }
+
+    public bool CanConfigureSkipUac => _island.CanConfigureSkipUac;
+    public string SkipUacStatus => _island.SkipUacStatus;
+
+    public bool SkipUac
+    {
+        get => _island.SkipUac;
+        set => _island.SkipUac = value;
     }
 
     /// <summary>
