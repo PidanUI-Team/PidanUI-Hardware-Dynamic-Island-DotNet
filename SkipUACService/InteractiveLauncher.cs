@@ -74,45 +74,33 @@ internal static partial class InteractiveLauncher
         return size;
     }
 
-    private static unsafe bool StartProcess(SafeAccessTokenHandle token, string executable, out string error)
+    private static bool StartProcess(SafeAccessTokenHandle token, string executable, out string error)
     {
-        nint application = Marshal.StringToHGlobalUni(executable);
-        nint commandLine = Marshal.StringToHGlobalUni($"\"{executable}\"");
-        nint workingDirectory = Marshal.StringToHGlobalUni(
-            Path.GetDirectoryName(executable) ?? AppContext.BaseDirectory);
-        nint desktop = Marshal.StringToHGlobalUni(@"winsta0\default");
         NativeMethods.StartupInfo startup = new()
         {
-            cb = sizeof(NativeMethods.StartupInfo),
-            lpDesktop = (char*)desktop,
+            cb = Marshal.SizeOf<NativeMethods.StartupInfo>(),
+            lpDesktop = @"winsta0\default",
         };
         NativeMethods.ProcessInformation process = new();
-        try
+        string commandLine = $"\"{executable}\"";
+        string workingDirectory = Path.GetDirectoryName(executable) ?? AppContext.BaseDirectory;
+
+        bool started = NativeMethods.CreateProcessAsUser(
+            token, executable, commandLine, nint.Zero, nint.Zero, false,
+            NativeMethods.CreateUnicodeEnvironment, nint.Zero, workingDirectory,
+            ref startup, out process);
+        if (!started)
         {
-            bool started = NativeMethods.CreateProcessAsUser(
-                token, (char*)application, (char*)commandLine, nint.Zero, nint.Zero, false,
-                NativeMethods.CreateUnicodeEnvironment, nint.Zero, (char*)workingDirectory,
-                ref startup, out process);
-            if (!started)
-            {
-                error = new Win32Exception(Marshal.GetLastWin32Error()).Message;
-                return false;
-            }
-            NativeMethods.CloseHandle(process.hProcess);
-            NativeMethods.CloseHandle(process.hThread);
-            error = string.Empty;
-            return true;
+            error = new Win32Exception(Marshal.GetLastWin32Error()).Message;
+            return false;
         }
-        finally
-        {
-            Marshal.FreeHGlobal(application);
-            Marshal.FreeHGlobal(commandLine);
-            Marshal.FreeHGlobal(workingDirectory);
-            Marshal.FreeHGlobal(desktop);
-        }
+        NativeMethods.CloseHandle(process.hProcess);
+        NativeMethods.CloseHandle(process.hThread);
+        error = string.Empty;
+        return true;
     }
 
-    private static unsafe partial class NativeMethods
+    private static partial class NativeMethods
     {
         public const uint TokenLinkedToken = 19;
         public const uint CreateUnicodeEnvironment = 0x00000400;
@@ -133,28 +121,30 @@ internal static partial class InteractiveLauncher
             SafeAccessTokenHandle token, uint informationClass, nint information,
             int informationLength, out int returnLength);
 
-        [LibraryImport("advapi32.dll", EntryPoint = "CreateProcessAsUserW", SetLastError = true,
-            StringMarshalling = StringMarshalling.Utf16)]
-        [UnmanagedCallConv(CallConvs = [typeof(CallConvStdcall)])]
+        // STARTUPINFO 含字符串字段，这里保留运行时封送，避免手写指针管理。
+#pragma warning disable SYSLIB1054
+        [DllImport("advapi32.dll", EntryPoint = "CreateProcessAsUserW", SetLastError = true,
+            CharSet = CharSet.Unicode)]
         [return: MarshalAs(UnmanagedType.Bool)]
-        internal static partial bool CreateProcessAsUser(
-            SafeAccessTokenHandle token, char* applicationName, char* commandLine,
+        internal static extern bool CreateProcessAsUser(
+            SafeAccessTokenHandle token, string applicationName, string commandLine,
             nint processAttributes, nint threadAttributes, [MarshalAs(UnmanagedType.Bool)] bool inheritHandles,
-            uint creationFlags, nint environment, char* currentDirectory,
+            uint creationFlags, nint environment, string currentDirectory,
             ref StartupInfo startupInfo, out ProcessInformation processInformation);
+#pragma warning restore SYSLIB1054
 
         [LibraryImport("kernel32.dll", SetLastError = true)]
         [UnmanagedCallConv(CallConvs = [typeof(CallConvStdcall)])]
         [return: MarshalAs(UnmanagedType.Bool)]
         internal static partial bool CloseHandle(nint handle);
 
-        [StructLayout(LayoutKind.Sequential)]
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
         internal struct StartupInfo
         {
             public int cb;
-            public char* lpReserved;
-            public char* lpDesktop;
-            public char* lpTitle;
+            public string? lpReserved;
+            public string? lpDesktop;
+            public string? lpTitle;
             public int dwX;
             public int dwY;
             public int dwXSize;
