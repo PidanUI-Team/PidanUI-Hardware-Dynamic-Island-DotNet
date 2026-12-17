@@ -77,7 +77,7 @@ internal static class InteractiveLauncher
     {
         NativeMethods.StartupInfo startup = new()
         {
-            cb = Marshal.SizeOf<StartupInfo>(),
+            cb = Marshal.SizeOf<NativeMethods.StartupInfo>(),
             lpDesktop = @"winsta0\default",
         };
         NativeMethods.ProcessInformation process = new();
@@ -88,7 +88,7 @@ internal static class InteractiveLauncher
             bool started = NativeMethods.CreateProcessAsUser(
                 token, executable, commandBuffer, IntPtr.Zero, IntPtr.Zero, false,
                 NativeMethods.CREATE_UNICODE_ENVIRONMENT, IntPtr.Zero,
-                Path.GetDirectoryName(executable), ref startup, out process);
+                Path.GetDirectoryName(executable) ?? AppContext.BaseDirectory, ref startup, out process);
             if (!started)
             {
                 error = new Win32Exception(Marshal.GetLastWin32Error()).Message;

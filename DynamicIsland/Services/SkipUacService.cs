@@ -119,7 +119,7 @@ public sealed class SkipUacService : ISkipUacService
             }
             _log.Info($"免 UAC 启动未完成，将使用普通权限运行：{response}");
         }
-        catch (Exception ex) when (ex is IOException or TimeoutException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or System.TimeoutException or UnauthorizedAccessException)
         {
             _log.Info($"免 UAC 服务不可用，将使用普通权限运行：{ex.Message}");
         }
