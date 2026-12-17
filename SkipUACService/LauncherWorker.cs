@@ -26,7 +26,8 @@ internal sealed class LauncherWorker : BackgroundService
             PipeAccessRights.FullControl, AccessControlType.Allow));
 
         // 服务随机启动时主动拉起主程序；用户登录前没有活动会话，TryLaunch 会安全跳过。
-        if (!InteractiveLauncher.TryLaunch(out string startupError))
+        if (!InteractiveLauncher.TryLaunch(out string startupError)
+            && _logger.IsEnabled(LogLevel.Information))
         {
             _logger.LogInformation("服务启动时未拉起灵动岛：{Error}", startupError);
         }
@@ -47,7 +48,7 @@ internal sealed class LauncherWorker : BackgroundService
                 if (request == "launch")
                 {
                     response = InteractiveLauncher.TryLaunch(out string error) ? "ok" : $"error: {error}";
-                    if (response != "ok")
+                    if (response != "ok" && _logger.IsEnabled(LogLevel.Warning))
                     {
                         _logger.LogWarning("启动灵动岛失败：{Error}", error);
                     }
@@ -65,7 +66,10 @@ internal sealed class LauncherWorker : BackgroundService
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
             {
-                _logger.LogWarning(ex, "命名管道监听失败，将重试");
+                if (_logger.IsEnabled(LogLevel.Warning))
+                {
+                    _logger.LogWarning(ex, "命名管道监听失败，将重试");
+                }
                 try { await Task.Delay(TimeSpan.FromSeconds(3), stoppingToken); }
                 catch (OperationCanceledException) { break; }
             }

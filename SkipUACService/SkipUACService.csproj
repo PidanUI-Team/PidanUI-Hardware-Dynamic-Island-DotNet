@@ -5,6 +5,7 @@
     <LangVersion>14.0</LangVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AssemblyName>SkipUACService</AssemblyName>
     <RootNamespace>SkipUACService</RootNamespace>
   </PropertyGroup>

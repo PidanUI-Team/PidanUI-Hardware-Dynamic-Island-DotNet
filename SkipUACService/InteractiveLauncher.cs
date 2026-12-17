@@ -1,10 +1,11 @@
 using System.ComponentModel;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 
 namespace SkipUACService;
 
-internal static class InteractiveLauncher
+internal static partial class InteractiveLauncher
 {
     public static bool TryLaunch(out string error)
     {
@@ -58,7 +59,7 @@ internal static class InteractiveLauncher
                 return false;
             }
             IntPtr handle = Marshal.ReadIntPtr(buffer);
-            linkedToken = new SafeAccessTokenHandle((IntPtr)handle);
+            linkedToken = new SafeAccessTokenHandle(handle);
             return true;
         }
         finally
@@ -73,22 +74,25 @@ internal static class InteractiveLauncher
         return size;
     }
 
-    private static bool StartProcess(SafeAccessTokenHandle token, string executable, out string error)
+    private static unsafe bool StartProcess(SafeAccessTokenHandle token, string executable, out string error)
     {
+        IntPtr application = Marshal.StringToHGlobalUni(executable);
+        IntPtr commandLine = Marshal.StringToHGlobalUni($"\"{executable}\"");
+        IntPtr workingDirectory = Marshal.StringToHGlobalUni(
+            Path.GetDirectoryName(executable) ?? AppContext.BaseDirectory);
+        IntPtr desktop = Marshal.StringToHGlobalUni(@"winsta0\default");
         NativeMethods.StartupInfo startup = new()
         {
-            cb = Marshal.SizeOf<NativeMethods.StartupInfo>(),
-            lpDesktop = @"winsta0\default",
+            cb = sizeof(NativeMethods.StartupInfo),
+            lpDesktop = (char*)desktop,
         };
         NativeMethods.ProcessInformation process = new();
-        string commandLine = $"\"{executable}\"";
-        IntPtr commandBuffer = Marshal.StringToHGlobalUni(commandLine);
         try
         {
             bool started = NativeMethods.CreateProcessAsUser(
-                token, executable, commandBuffer, IntPtr.Zero, IntPtr.Zero, false,
-                NativeMethods.CREATE_UNICODE_ENVIRONMENT, IntPtr.Zero,
-                Path.GetDirectoryName(executable) ?? AppContext.BaseDirectory, ref startup, out process);
+                token, (char*)application, (char*)commandLine, IntPtr.Zero, IntPtr.Zero, false,
+                NativeMethods.CreateUnicodeEnvironment, IntPtr.Zero, (char*)workingDirectory,
+                ref startup, out process);
             if (!started)
             {
                 error = new Win32Exception(Marshal.GetLastWin32Error()).Message;
@@ -101,47 +105,56 @@ internal static class InteractiveLauncher
         }
         finally
         {
-            Marshal.FreeHGlobal(commandBuffer);
+            Marshal.FreeHGlobal(application);
+            Marshal.FreeHGlobal(commandLine);
+            Marshal.FreeHGlobal(workingDirectory);
+            Marshal.FreeHGlobal(desktop);
         }
     }
 
-    private static class NativeMethods
+    private static unsafe partial class NativeMethods
     {
         public const uint TokenLinkedToken = 19;
-        public const uint CREATE_UNICODE_ENVIRONMENT = 0x00000400;
+        public const uint CreateUnicodeEnvironment = 0x00000400;
 
-        [DllImport("kernel32.dll", SetLastError = true)]
-        public static extern int WTSGetActiveConsoleSessionId();
+        [LibraryImport("kernel32.dll", SetLastError = true)]
+        [UnmanagedCallConv(CallConvs = [typeof(CallConvStdcall)])]
+        internal static partial int WTSGetActiveConsoleSessionId();
 
-        [DllImport("wtsapi32.dll", SetLastError = true)]
+        [LibraryImport("wtsapi32.dll", SetLastError = true)]
+        [UnmanagedCallConv(CallConvs = [typeof(CallConvStdcall)])]
         [return: MarshalAs(UnmanagedType.Bool)]
-        public static extern bool WTSQueryUserToken(int sessionId, out SafeAccessTokenHandle token);
+        internal static partial bool WTSQueryUserToken(int sessionId, out SafeAccessTokenHandle token);
 
-        [DllImport("advapi32.dll", SetLastError = true)]
+        [LibraryImport("advapi32.dll", SetLastError = true)]
+        [UnmanagedCallConv(CallConvs = [typeof(CallConvStdcall)])]
         [return: MarshalAs(UnmanagedType.Bool)]
-        public static extern bool GetTokenInformation(
+        internal static partial bool GetTokenInformation(
             SafeAccessTokenHandle token, uint informationClass, IntPtr information,
             int informationLength, out int returnLength);
 
-        [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        [LibraryImport("advapi32.dll", EntryPoint = "CreateProcessAsUserW", SetLastError = true,
+            StringMarshalling = StringMarshalling.Utf16)]
+        [UnmanagedCallConv(CallConvs = [typeof(CallConvStdcall)])]
         [return: MarshalAs(UnmanagedType.Bool)]
-        public static extern bool CreateProcessAsUser(
-            SafeAccessTokenHandle token, string applicationName, IntPtr commandLine,
-            IntPtr processAttributes, IntPtr threadAttributes, bool inheritHandles,
-            uint creationFlags, IntPtr environment, string currentDirectory,
+        internal static partial bool CreateProcessAsUser(
+            SafeAccessTokenHandle token, char* applicationName, char* commandLine,
+            IntPtr processAttributes, IntPtr threadAttributes, [MarshalAs(UnmanagedType.Bool)] bool inheritHandles,
+            uint creationFlags, IntPtr environment, char* currentDirectory,
             ref StartupInfo startupInfo, out ProcessInformation processInformation);
 
-        [DllImport("kernel32.dll", SetLastError = true)]
+        [LibraryImport("kernel32.dll", SetLastError = true)]
+        [UnmanagedCallConv(CallConvs = [typeof(CallConvStdcall)])]
         [return: MarshalAs(UnmanagedType.Bool)]
-        public static extern bool CloseHandle(IntPtr handle);
+        internal static partial bool CloseHandle(IntPtr handle);
 
-        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-        public struct StartupInfo
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct StartupInfo
         {
             public int cb;
-            public string? lpReserved;
-            public string? lpDesktop;
-            public string? lpTitle;
+            public char* lpReserved;
+            public char* lpDesktop;
+            public char* lpTitle;
             public int dwX;
             public int dwY;
             public int dwXSize;
@@ -159,7 +172,7 @@ internal static class InteractiveLauncher
         }
 
         [StructLayout(LayoutKind.Sequential)]
-        public struct ProcessInformation
+        internal struct ProcessInformation
         {
             public IntPtr hProcess;
             public IntPtr hThread;
