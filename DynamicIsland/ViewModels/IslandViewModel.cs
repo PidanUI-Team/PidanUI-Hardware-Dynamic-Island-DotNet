@@ -356,7 +356,7 @@ public sealed partial class IslandViewModel : ObservableObject
         }
 
         RefreshSeconds = seconds;
-        _sampling.Interval = TimeSpan.FromSeconds(seconds);
+        ApplySamplingInterval(seconds);
         _config.SetRefreshInterval(seconds);
         _log.Info($"刷新频率调整为 {seconds} 秒");
     }
@@ -626,7 +626,7 @@ public sealed partial class IslandViewModel : ObservableObject
             BuildColumns();
             ApplyTheme();
             UpdateScale();
-            _sampling.ResetClock();
+            ResetSamplingClock();
             _log.Info($"电池硬件状态变化，监控列 {Columns.Count} 个，已重启采样时钟");
         }
 
@@ -723,7 +723,7 @@ public sealed partial class IslandViewModel : ObservableObject
         if (RefreshSeconds != _config.RefreshInterval)
         {
             RefreshSeconds = _config.RefreshInterval;
-            _sampling.Interval = TimeSpan.FromSeconds(RefreshSeconds);
+            ApplySamplingInterval(RefreshSeconds);
         }
 
         if (_isTopmost != _config.Topmost)
@@ -753,13 +753,53 @@ public sealed partial class IslandViewModel : ObservableObject
             // GPU 监控项重新启用时允许重新判定一次可用卡集合（启用后随即重新定死）。
             _usableGpuSetFinalized = false;
             // SetEnabledMetrics 会在列集合变化时重启采样时钟，让各列从同一拍开始。
-            _sampling.SetEnabledMetrics(enabled);
+            ApplySamplingMetrics(enabled);
             BuildColumns();
             ApplyTheme();
             UpdateScale();
             ApplyValues();
             MetricFlagsRevision++;
             _log.Info($"监控列调整为 {Columns.Count} 个，采样时钟已重启");
+        }
+    }
+
+    /// <summary>
+    /// 采样服务在致命异常路径会先被析构，此后退出收尾期间仍可能有配置变更（如保存设置）触发这些调用；
+    /// 统一吞掉 ObjectDisposedException，避免把已释放状态放大成 UI 线程未处理异常。
+    /// </summary>
+    private void ApplySamplingInterval(int seconds)
+    {
+        try
+        {
+            _sampling.Interval = TimeSpan.FromSeconds(seconds);
+        }
+        catch (ObjectDisposedException)
+        {
+            _log.Info("采样服务已释放，跳过刷新频率更新");
+        }
+    }
+
+    private void ApplySamplingMetrics(IReadOnlySet<MetricKind> enabled)
+    {
+        try
+        {
+            _sampling.SetEnabledMetrics(enabled);
+        }
+        catch (ObjectDisposedException)
+        {
+            _log.Info("采样服务已释放，跳过监控项更新");
+        }
+    }
+
+    private void ResetSamplingClock()
+    {
+        try
+        {
+            _sampling.ResetClock();
+        }
+        catch (ObjectDisposedException)
+        {
+            _log.Info("采样服务已释放，跳过采样时钟重置");
         }
     }
 

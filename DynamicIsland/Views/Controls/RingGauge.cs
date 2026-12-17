@@ -80,7 +80,7 @@ public sealed class RingGauge : Control
         Pen trackPen = GetOrCreatePen(TrackBrush, Thickness, ref _trackPen);
         drawingContext.DrawEllipse(null, trackPen, center, radius, radius);
 
-        double value = Math.Clamp(Value, 0, 1);
+        double value = double.IsNaN(Value) ? 0 : Math.Clamp(Value, 0, 1);
         if (value <= 0.001)
         {
             return;

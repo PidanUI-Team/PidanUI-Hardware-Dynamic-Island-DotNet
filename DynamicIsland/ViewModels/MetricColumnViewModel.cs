@@ -26,7 +26,7 @@ public sealed partial class MetricColumnViewModel(MetricKind kind, string label,
     /// </summary>
     public void Update(double ratioValue, ReadOnlySpan<char> text)
     {
-        double clamped = Math.Clamp(ratioValue, 0, 1);
+        double clamped = double.IsNaN(ratioValue) ? 0 : Math.Clamp(ratioValue, 0, 1);
         bool ratioChanged = Math.Abs(clamped - Ratio) >= RatioChangeThreshold;
         bool textChanged = !text.SequenceEqual(ValueText);
         if (!ratioChanged && !textChanged)

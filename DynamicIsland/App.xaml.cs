@@ -37,6 +37,8 @@ public partial class App : Application
     // 错误弹窗节流：同一处代码反复抛异常时，避免无休止弹出报告窗口抢焦点。
     private const int MaxErrorPopups = 5;
     private static readonly TimeSpan ErrorPopupCooldown = TimeSpan.FromSeconds(3);
+    // 距上次弹窗超过该窗口视为一轮新的异常，清零计数，避免运行期累计 5 次后永久静默。
+    private static readonly TimeSpan ErrorPopupResetWindow = TimeSpan.FromMinutes(1);
     private DateTime _lastErrorPopupAt = DateTime.MinValue;
     private int _errorPopupCount;
 
@@ -454,13 +456,20 @@ public partial class App : Application
 
             args.Handled = true;
 
-            // 同一处代码在 UI 事件里反复抛异常时，弹窗必须节流，否则会不断抢焦点。
-            if (_errorPopupCount >= MaxErrorPopups || DateTime.UtcNow - _lastErrorPopupAt < ErrorPopupCooldown)
+            // 同一处代码在 UI 事件里反复抛异常时，弹窗必须节流，否则会不断抢焦点；
+            // 但长时间平静后要开始新一轮计数，不能一次累计到上限就永久不再提示。
+            DateTime now = DateTime.UtcNow;
+            if (now - _lastErrorPopupAt >= ErrorPopupResetWindow)
+            {
+                _errorPopupCount = 0;
+            }
+
+            if (_errorPopupCount >= MaxErrorPopups || now - _lastErrorPopupAt < ErrorPopupCooldown)
             {
                 return;
             }
 
-            _lastErrorPopupAt = DateTime.UtcNow;
+            _lastErrorPopupAt = now;
             _errorPopupCount++;
             error.Show(args.Exception);
         };
