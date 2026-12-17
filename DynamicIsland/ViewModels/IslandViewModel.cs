@@ -66,29 +66,22 @@ public sealed partial class IslandViewModel : ObservableObject
         _sampling.SetEnabledMetrics(_enabledMetrics);
 
         _sampling.SampleUpdated += OnSampleUpdated;
-        _sampling.MonitorFaulted += (_, args) =>
-        {
-            _error.Record(args.Source, args.Exception);
-            _log.Error($"监控采集异常（{args.Source}）", args.Exception);
-        };
-        _theme.ThemeChanged += (_, _) => ApplyTheme();
-        _photo.Changed += (_, _) => ApplyPhoto();
+        _sampling.MonitorFaulted += OnMonitorFaulted;
+        _theme.ThemeChanged += OnThemeChanged;
+        _photo.Changed += OnPhotoChanged;
         _photo.FilesChanged += OnPhotoFilesChanged;
-        _config.Changed += (_, _) => OnConfigChanged();
+        _config.Changed += OnConfigChanged;
 
         BuildColumns();
         ApplyTheme();
 
         _photo.Scan();
-        bool shouldRotate = _config.Photos && _photo.HasPhotos;
-        if (shouldRotate)
+        // 无图时 Scan 已把服务置为未启用；这里不再写回配置，
+        // 避免“已启用轮换但目录暂时为空”的设置在启动时被静默改成 photos:false。
+        if (_config.Photos && _photo.HasPhotos)
         {
             _theme.LockDark();
             _photo.SetEnabled(true);
-        }
-        else if (_config.Photos && !_photo.HasPhotos)
-        {
-            _photo.SetEnabled(false);
         }
 
         ApplyPhoto();
@@ -131,21 +124,7 @@ public sealed partial class IslandViewModel : ObservableObject
     partial void OnPhotoOnChanged(bool value) => OnPropertyChanged(nameof(CanChangeTheme));
 
     /// <summary>是否定时切换图片；关闭后仍保留当前图片并支持手动切换。</summary>
-    public bool PhotoAutoRotation
-    {
-        get => _config.PhotoAutoRotation;
-        set
-        {
-            if (_config.PhotoAutoRotation == value)
-            {
-                return;
-            }
-
-            _config.SetPhotoAutoRotation(value);
-            OnPropertyChanged();
-            _log.Info($"自动轮换已{(value ? "开启" : "禁用")}");
-        }
-    }
+    public bool PhotoAutoRotation => _config.PhotoAutoRotation;
 
     [ObservableProperty] private ThemePalette palette = ThemeCatalog.Dark;
     [ObservableProperty] private ImageSource? panelImage;
@@ -250,28 +229,53 @@ public sealed partial class IslandViewModel : ObservableObject
     /// </summary>
     public IReadOnlyList<int> UsableGpuIndices { get; private set; } = [];
 
+    // 有效 GPU 集合定死标志：确定后不再逐拍重建集合，也不再分配通知（热插拔 GPU 极罕见）。
+    private bool _usableGpuSetFinalized;
+
     public bool HasMultipleGpus => UsableGpuIndices.Count > 1;
 
     /// <summary>
     /// 按"同名分组 + 采样有效性"刷新可展示列表：
     /// - 名字唯一的卡始终保留，避免把空闲的正常卡误判为降级；
     /// - 同名组只留曾采到有效值的卡；整组都还没数据时先全留，等采样稳定再收敛。
-    /// 集合不变时跳过，省掉每拍刷 UI 的通知。
+    /// 集合一旦确定（采样已给出有效卡，或没有需要收敛的同名分组）就定死，不再每拍重建。
     /// </summary>
     private void RefreshUsableGpuIndices()
     {
-        IReadOnlyList<int> usable = GpuCatalog.GetUsableIndices(
-            _deviceInfo.GpuNames, _sampling.ActiveGpuIndices);
-
-        if (usable.Count == UsableGpuIndices.Count
-            && usable.Zip(UsableGpuIndices).All(pair => pair.First == pair.Second))
+        if (_usableGpuSetFinalized)
         {
             return;
         }
 
-        UsableGpuIndices = usable;
-        OnPropertyChanged(nameof(UsableGpuIndices));
-        OnPropertyChanged(nameof(HasMultipleGpus));
+        IReadOnlyList<string> names = _deviceInfo.GpuNames;
+        IReadOnlyList<int> active = _sampling.ActiveGpuIndices;
+        IReadOnlyList<int> usable = GpuCatalog.GetUsableIndices(names, active);
+
+        if (usable.Count != UsableGpuIndices.Count
+            || !usable.Zip(UsableGpuIndices).All(pair => pair.First == pair.Second))
+        {
+            UsableGpuIndices = usable;
+            OnPropertyChanged(nameof(UsableGpuIndices));
+            OnPropertyChanged(nameof(HasMultipleGpus));
+        }
+
+        bool hasSameNameGroup = false;
+        for (int i = 0; i < names.Count && !hasSameNameGroup; i++)
+        {
+            for (int j = i + 1; j < names.Count; j++)
+            {
+                if (string.Equals(names[i], names[j], StringComparison.OrdinalIgnoreCase))
+                {
+                    hasSameNameGroup = true;
+                    break;
+                }
+            }
+        }
+
+        _usableGpuSetFinalized = active.Count > 0
+            || names.Count == 0
+            || !_enabledMetrics.Contains(MetricKind.Gpu)
+            || !hasSameNameGroup;
     }
 
     /// <summary>
@@ -338,7 +342,7 @@ public sealed partial class IslandViewModel : ObservableObject
         }
 
         RefreshSeconds = seconds;
-        _sampling.Interval = TimeSpan.FromSeconds(seconds);
+        ApplySamplingInterval(seconds);
         _config.SetRefreshInterval(seconds);
         _log.Info($"刷新频率调整为 {seconds} 秒");
     }
@@ -357,12 +361,10 @@ public sealed partial class IslandViewModel : ObservableObject
     {
         if (enable && !_photo.HasPhotos)
         {
+            // 选图是异步交互（async void）：这里只发起上传请求，不再根据此刻的 HasPhotos 回写 PhotoOn，
+            // 上传成功后会由 App 侧再次调用本命令真正开启，避免状态来回取反。
             UploadRequested?.Invoke();
-            if (!_photo.HasPhotos)
-            {
-                PhotoOn = false;
-                return;
-            }
+            return;
         }
 
         if (enable)
@@ -377,14 +379,36 @@ public sealed partial class IslandViewModel : ObservableObject
         }
 
         PhotoOn = _photo.Enabled;
-        _log.Info($"图片轮换已{(PhotoOn ? "开启" : "关闭")}");
+        _log.Info($"图片背景已{(PhotoOn ? "开启" : "关闭")}");
     }
 
     [RelayCommand]
     private void SetPhotoAutoRotation(bool enabled)
     {
-        PhotoAutoRotation = enabled;
-        _photo.SetAutoRotation(enabled);
+        if (_config.PhotoAutoRotation == enabled)
+        {
+            return;
+        }
+
+        _config.SetPhotoAutoRotation(enabled);
+        // 「禁用自动轮换」复用图片轮换冻结机制，不再另写一套定时器启停逻辑。
+        if (enabled)
+        {
+            // 窗口仍处于托盘隐藏状态时启用自动轮换，先补上隐藏冻结，避免不可见时开始轮换。
+            if (Collapsed)
+            {
+                _photo.Freeze(PhotoFreezeReason.Hidden);
+            }
+
+            _photo.Resume(PhotoFreezeReason.AutoRotation);
+        }
+        else
+        {
+            _photo.Freeze(PhotoFreezeReason.AutoRotation);
+        }
+
+        OnPropertyChanged(nameof(PhotoAutoRotation));
+        _log.Info($"自动轮换已{(enabled ? "开启" : "禁用")}");
     }
 
     /// <summary>是否随机切换下一张轮换图；关闭时按目录顺序推进。</summary>
@@ -481,6 +505,13 @@ public sealed partial class IslandViewModel : ObservableObject
         HideRequested?.Invoke();
         // 窗口看不见时没人看数值，继续采样只是白烧 CPU；冻结比 Stop/Start 便宜，且读数会定格。
         FreezeSampling("灵动岛收起为托盘图标");
+        // 窗口隐藏时同步冻结图片轮换：停止定时推进与后台解码，避免不可见时继续解 1200px PNG。
+        // 已禁用自动轮换时图片轮换本就处于冻结状态，不重复叠加隐藏冻结。
+        if (PhotoAutoRotation)
+        {
+            _photo.Freeze(PhotoFreezeReason.Hidden);
+        }
+
         _tray.Show();
         _log.Info("灵动岛已收起为托盘图标");
     }
@@ -491,6 +522,7 @@ public sealed partial class IslandViewModel : ObservableObject
         Collapsed = false;
         _tray.Hide();
         ResumeSampling("灵动岛从托盘恢复");
+        _photo.Resume(PhotoFreezeReason.Hidden);
         _log.Info("灵动岛已从托盘恢复");
         ShowRequested?.Invoke();
     }
@@ -607,7 +639,7 @@ public sealed partial class IslandViewModel : ObservableObject
             BuildColumns();
             ApplyTheme();
             UpdateScale();
-            _sampling.ResetClock();
+            ResetSamplingClock();
             _log.Info($"电池硬件状态变化，监控列 {Columns.Count} 个，已重启采样时钟");
         }
 
@@ -666,16 +698,36 @@ public sealed partial class IslandViewModel : ObservableObject
         PhotoOn = _photo.Enabled;
         PanelImage = PhotoOn ? _photo.CurrentImage : null;
 
+        if (PhotoOn)
+        {
+            // 目录清空后又放回图片时服务会自动恢复轮换，界面这里补上深色锁定，与手动开启保持同一状态。
+            if (!_theme.IsLocked)
+            {
+                _theme.LockDark();
+            }
+            return;
+        }
+
         // 图片被删空、读取失败或用户取消上传时轮换会自己关掉；此时必须解除深色锁定，
         // 否则界面会一直停在锁定主题、主题菜单也永久不可用。
-        if (!PhotoOn && _theme.IsLocked)
+        if (_theme.IsLocked)
         {
             _theme.RestoreUserTheme();
             _log.Info("轮换图不可用，已恢复用户主题");
         }
     }
 
-    private void OnConfigChanged()
+    private void OnMonitorFaulted(object? sender, MonitorFaultedEventArgs args)
+    {
+        _error.Record(args.Source, args.Exception);
+        _log.Error($"监控采集异常（{args.Source}）", args.Exception);
+    }
+
+    private void OnThemeChanged(object? sender, EventArgs e) => ApplyTheme();
+
+    private void OnPhotoChanged(object? sender, EventArgs e) => ApplyPhoto();
+
+    private void OnConfigChanged(object? sender, EventArgs e)
     {
         PhotoIntervalSeconds = _config.PhotoInterval;
         OnPropertyChanged(nameof(PhotoAutoRotation));
@@ -684,7 +736,7 @@ public sealed partial class IslandViewModel : ObservableObject
         if (RefreshSeconds != _config.RefreshInterval)
         {
             RefreshSeconds = _config.RefreshInterval;
-            _sampling.Interval = TimeSpan.FromSeconds(RefreshSeconds);
+            ApplySamplingInterval(RefreshSeconds);
         }
 
         if (_isTopmost != _config.Topmost)
@@ -711,14 +763,56 @@ public sealed partial class IslandViewModel : ObservableObject
         if (changed)
         {
             _enabledMetrics = enabled;
+            // GPU 监控项重新启用时允许重新判定一次可用卡集合（启用后随即重新定死）。
+            _usableGpuSetFinalized = false;
             // SetEnabledMetrics 会在列集合变化时重启采样时钟，让各列从同一拍开始。
-            _sampling.SetEnabledMetrics(enabled);
+            ApplySamplingMetrics(enabled);
             BuildColumns();
             ApplyTheme();
             UpdateScale();
             ApplyValues();
             MetricFlagsRevision++;
             _log.Info($"监控列调整为 {Columns.Count} 个，采样时钟已重启");
+        }
+    }
+
+    /// <summary>
+    /// 采样服务在致命异常路径会先被析构，此后退出收尾期间仍可能有配置变更（如保存设置）触发这些调用；
+    /// 统一吞掉 ObjectDisposedException，避免把已释放状态放大成 UI 线程未处理异常。
+    /// </summary>
+    private void ApplySamplingInterval(int seconds)
+    {
+        try
+        {
+            _sampling.Interval = TimeSpan.FromSeconds(seconds);
+        }
+        catch (ObjectDisposedException)
+        {
+            _log.Info("采样服务已释放，跳过刷新频率更新");
+        }
+    }
+
+    private void ApplySamplingMetrics(IReadOnlySet<MetricKind> enabled)
+    {
+        try
+        {
+            _sampling.SetEnabledMetrics(enabled);
+        }
+        catch (ObjectDisposedException)
+        {
+            _log.Info("采样服务已释放，跳过监控项更新");
+        }
+    }
+
+    private void ResetSamplingClock()
+    {
+        try
+        {
+            _sampling.ResetClock();
+        }
+        catch (ObjectDisposedException)
+        {
+            _log.Info("采样服务已释放，跳过采样时钟重置");
         }
     }
 
@@ -738,9 +832,16 @@ public sealed partial class IslandViewModel : ObservableObject
         }
     }
 
+    /// <summary>显示设置变化（分辨率调整、主屏切换）后重新计算缩放比例与窗口宽度。</summary>
+    public void RefreshScreenMetrics() => UpdateScale();
+
     public void Dispose()
     {
         _sampling.SampleUpdated -= OnSampleUpdated;
+        _sampling.MonitorFaulted -= OnMonitorFaulted;
+        _theme.ThemeChanged -= OnThemeChanged;
+        _photo.Changed -= OnPhotoChanged;
         _photo.FilesChanged -= OnPhotoFilesChanged;
+        _config.Changed -= OnConfigChanged;
     }
 }

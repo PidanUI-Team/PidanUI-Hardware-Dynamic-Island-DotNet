@@ -15,6 +15,12 @@ public static class Formatting
     public static bool TryPercent(double ratio, Span<char> buffer, out int written)
     {
         written = 0;
+        // NaN 无法参与 Clamp（结果仍是 NaN），直接按失败处理，由调用方退化为占位符“—”。
+        if (double.IsNaN(ratio))
+        {
+            return false;
+        }
+
         double percent = Math.Round(Math.Clamp(ratio, 0, 1) * 100, MidpointRounding.AwayFromZero);
         if (!percent.TryFormat(buffer, out int digits, "0", CultureInfo.InvariantCulture)
             || digits >= buffer.Length)
@@ -34,6 +40,12 @@ public static class Formatting
     public static bool TrySpeed(double bytesPerSecond, Span<char> buffer, out int written)
     {
         written = 0;
+        // Math.Max(0, NaN) 仍是 NaN，放任格式化会产出“NaNM”；统一按失败退化为占位符。
+        if (double.IsNaN(bytesPerSecond))
+        {
+            return false;
+        }
+
         double value = Math.Max(0, bytesPerSecond);
         if (value < 1024)
         {
@@ -58,6 +70,11 @@ public static class Formatting
     public static ReadOnlySpan<char> Battery(float? percent, bool charging, Span<char> buffer)
     {
         if (percent is not float value)
+        {
+            return Placeholder;
+        }
+
+        if (float.IsNaN(value))
         {
             return Placeholder;
         }

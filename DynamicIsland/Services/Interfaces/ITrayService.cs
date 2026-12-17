@@ -6,7 +6,6 @@ public interface ITrayService : IDisposable
     void Initialize(
         Action onRestore,
         Action onSettings,
-        Action onUpload,
         Action onExit);
     void Show();
     void Hide();

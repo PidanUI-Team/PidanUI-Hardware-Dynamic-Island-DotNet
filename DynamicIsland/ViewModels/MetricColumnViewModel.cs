@@ -17,14 +17,17 @@ public sealed partial class MetricColumnViewModel(MetricKind kind, string label,
     [ObservableProperty] private Brush accent = Brushes.Gray;
     [ObservableProperty] private Brush track = Brushes.Gray;
 
+    // 圆环可见变化阈值：小于 0.2% 的抖动不值得触发属性通知与重绘（1 秒一拍时浮点尾差常驻，不能按 double.Epsilon 判定）。
+    private const double RatioChangeThreshold = 0.002;
+
     /// <summary>
     /// 用栈上的文本切片更新读数。Ratio 与 ValueText 必须同步：只要其中一个变化就一起写回，
     /// 否则会出现百分比文本已跳变、圆环却停在旧位置的错位。两者都没变时跳过，不触发通知。
     /// </summary>
     public void Update(double ratioValue, ReadOnlySpan<char> text)
     {
-        double clamped = Math.Clamp(ratioValue, 0, 1);
-        bool ratioChanged = Math.Abs(clamped - Ratio) > double.Epsilon;
+        double clamped = double.IsNaN(ratioValue) ? 0 : Math.Clamp(ratioValue, 0, 1);
+        bool ratioChanged = Math.Abs(clamped - Ratio) >= RatioChangeThreshold;
         bool textChanged = !text.SequenceEqual(ValueText);
         if (!ratioChanged && !textChanged)
         {

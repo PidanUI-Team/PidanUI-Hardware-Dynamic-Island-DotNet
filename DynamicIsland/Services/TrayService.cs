@@ -15,7 +15,6 @@ public sealed class TrayService : ITrayService
     public void Initialize(
         Action onRestore,
         Action onSettings,
-        Action onUpload,
         Action onExit)
     {
         if (_icon is not null)
@@ -42,8 +41,6 @@ public sealed class TrayService : ITrayService
         ContextMenu menu = new();
         menu.Items.Add(MenuItem("显示灵动岛", onRestore));
         menu.Items.Add(MenuItem("设置…", onSettings));
-        menu.Items.Add(new Separator());
-        menu.Items.Add(MenuItem("上传轮换图…", onUpload));
         menu.Items.Add(new Separator());
         menu.Items.Add(MenuItem("退出", onExit));
         _icon.ContextMenu = menu;

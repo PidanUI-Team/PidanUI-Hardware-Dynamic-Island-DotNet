@@ -28,10 +28,11 @@ public static class AppConstants
 
     /// <summary>
     /// 轮换图面板的宽高比，按满列（硬件支持的全部监控列）计算，不随监控项开关变化。
-    /// 必须与 IslandWindow.xaml 中 PhotoLayer 实际占据的区域一致。
+    /// 必须与 IslandWindow.xaml 中 PhotoLayer 实际占据的区域一致：
+    /// 有无电池决定满列是 5 列还是 6 列，无电池机器不能沿用含电池列的宽度。
     /// </summary>
-    public static double PhotoPanelAspect
-        => (StripWidth(AllColumns.Length, true) - PhotoPanelInset * 2) / PhotoPanelHeight;
+    public static double PhotoPanelAspect(bool hasBattery)
+        => (StripWidth(ActiveColumns(hasBattery).Length, hasBattery) - PhotoPanelInset * 2) / PhotoPanelHeight;
 
     public static double PhotoPanelHeight => StripHeight - PhotoPanelInset * 2;
 
@@ -39,7 +40,7 @@ public static class AppConstants
     public const double NetworkFullScale = 10 * 1024 * 1024;
 
     /// <summary>面向用户展示的程序版本，与 AssemblyInfo 中的二进制版本分开维护。</summary>
-    public const string ProgramVersion = "1.1.5-rc1";
+    public const string ProgramVersion = "1.1.5";
 
     public const string FeedbackUrl = "https://eggyui.mysxl.cn";
     public const string FeedbackIssueUrl = "https://github.com/PidanUI-Team/PidanUI-Hardware-Dynamic-Island-DotNet/issues/new";

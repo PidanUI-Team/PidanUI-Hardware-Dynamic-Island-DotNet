@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IO;
 using System.Windows;
 using System.Windows.Media;
@@ -5,6 +6,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using DynamicIsland.Models;
 using DynamicIsland.Services.Interfaces;
+using MonitorModule;
 
 namespace DynamicIsland.Services;
 
@@ -12,30 +14,75 @@ namespace DynamicIsland.Services;
 public sealed class PhotoService : IPhotoService
 {
     private readonly IConfigService _config;
+    private readonly ISamplingService _sampling;
     private readonly Dispatcher _dispatcher;
     private readonly DispatcherTimer _timer;
     // 文件夹变化防抖：一次改名/保存会连发多个事件，合并成一次同步再通知。
     private readonly DispatcherTimer _syncDebounce;
     private FileSystemWatcher? _watcher;
     private bool _uploading;
+    // 冻结原因按位记录：隐藏与禁用自动轮换互不覆盖，统一控制定时器，避免两套启停逻辑。
+    private FreezeReason _freezeReasons;
     private string[] _files = [];
     private int _index;
     // 解码代次：慢图解码完成时若已切换到下一张，直接丢弃，不覆盖当前图。
     private int _decodeGeneration;
     private ImageSource? _currentImage;
 
+    [Flags]
+    private enum FreezeReason
+    {
+        None = 0,
+        Hidden = 1,
+        AutoRotation = 2,
+    }
+
+    private bool IsFrozen => _freezeReasons != FreezeReason.None;
+    private bool IsHiddenFrozen => (_freezeReasons & FreezeReason.Hidden) != 0;
+
+    private static FreezeReason ToMask(PhotoFreezeReason reason) => reason switch
+    {
+        PhotoFreezeReason.Hidden => FreezeReason.Hidden,
+        _ => FreezeReason.AutoRotation,
+    };
+
+    // 文件排序：纯数字文件名按数值比较，保证 100.png 排在 99.png 之后而不是按字符串落到 10.png 与 11.png 之间；
+    // 其余文件名（用户自行放入的）仍按 Ordinal 排序。
+    private static readonly IComparer<string> PhotoPathComparer = Comparer<string>.Create(ComparePhotoPath);
+
+    private static int ComparePhotoPath(string left, string right)
+    {
+        string leftName = Path.GetFileNameWithoutExtension(left);
+        string rightName = Path.GetFileNameWithoutExtension(right);
+        bool leftNumeric = int.TryParse(leftName, NumberStyles.None, CultureInfo.InvariantCulture, out int leftIndex);
+        bool rightNumeric = int.TryParse(rightName, NumberStyles.None, CultureInfo.InvariantCulture, out int rightIndex);
+        if (leftNumeric && rightNumeric)
+        {
+            return leftIndex.CompareTo(rightIndex);
+        }
+
+        return StringComparer.Ordinal.Compare(left, right);
+    }
+
     // ==== 构造 ====
     // 定时器回调必须在构造期绑定为实例方法：字段初始化器不能引用实例方法，
     // 而旧的静态 OnTick 靠 sender 反推服务——Tick 的 sender 其实是 DispatcherTimer 本身，
     // 该判断恒为 false，导致自动轮换从未推进索引（只有手动「下一张图片」能切图）。
-    public PhotoService(IConfigService config, Dispatcher dispatcher)
+    public PhotoService(IConfigService config, ISamplingService sampling, Dispatcher dispatcher)
     {
         _config = config;
+        _sampling = sampling;
         _dispatcher = dispatcher;
         _timer = new DispatcherTimer(
             TimeSpan.FromSeconds(config.PhotoInterval), DispatcherPriority.Background, OnTick, dispatcher);
         _syncDebounce = new DispatcherTimer(
             TimeSpan.FromMilliseconds(200), DispatcherPriority.Background, OnSyncDebounce, dispatcher);
+        // 配置已禁用自动轮换时从启动起就冻结定时推进；仍正常解码并显示当前图。
+        if (!config.PhotoAutoRotation)
+        {
+            _freezeReasons |= FreezeReason.AutoRotation;
+        }
+
         EnsureWatcher();
     }
 
@@ -54,8 +101,9 @@ public sealed class PhotoService : IPhotoService
     public IReadOnlyList<string> PhotoNames => _files
         .Select((path, index) =>
         {
-            string name = Path.GetFileName(path).TrimEnd(".png").ToString();
-            return string.IsNullOrEmpty(name) ? index.ToString() : name;
+            // 必须用 GetFileNameWithoutExtension：TrimEnd(".png") 会把文件名末尾的 p/n/g/. 一并裁掉。
+            string name = Path.GetFileNameWithoutExtension(path);
+            return string.IsNullOrEmpty(name) ? index.ToString(CultureInfo.InvariantCulture) : name;
         })
         .ToArray();
 
@@ -72,7 +120,7 @@ public sealed class PhotoService : IPhotoService
         {
             Directory.CreateDirectory(PhotoDirectory);
             _files = Directory.GetFiles(PhotoDirectory, "*.png")
-                .OrderBy(path => path, StringComparer.Ordinal)
+                .OrderBy(path => path, PhotoPathComparer)
                 .ToArray();
         }
         catch
@@ -84,7 +132,7 @@ public sealed class PhotoService : IPhotoService
         {
             _index = 0;
             Enabled = false;
-            _timer.Stop();
+            SyncAutoRotation();
         }
         else if (_index >= _files.Length)
         {
@@ -115,7 +163,7 @@ public sealed class PhotoService : IPhotoService
         {
             Directory.CreateDirectory(PhotoDirectory);
             _files = Directory.GetFiles(PhotoDirectory, "*.png")
-                .OrderBy(path => path, StringComparer.Ordinal)
+                .OrderBy(path => path, PhotoPathComparer)
                 .ToArray();
         }
         catch
@@ -127,11 +175,19 @@ public sealed class PhotoService : IPhotoService
         {
             _index = 0;
             Enabled = false;
-            _timer.Stop();
+            SyncAutoRotation();
             if (wasEnabled)
             {
                 Changed?.Invoke(this, EventArgs.Empty);
             }
+            return;
+        }
+
+        // 目录被重新放入图片：用户此前启用了轮换（配置仍为 true）但服务因空目录自停，
+        // 这里自动恢复，并通过已有的 Changed 事件通知界面重新锁定主题、刷新面板。
+        if (_config.Photos && !Enabled)
+        {
+            SetEnabled(true);
             return;
         }
 
@@ -162,9 +218,10 @@ public sealed class PhotoService : IPhotoService
             Directory.CreateDirectory(PhotoDirectory);
             FileSystemWatcher watcher = new(PhotoDirectory, "*.png")
             {
-                NotifyFilter = NotifyFilters.FileName,
+                NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite,
             };
             watcher.Created += OnFolderChanged;
+            watcher.Changed += OnFolderChanged;
             watcher.Deleted += OnFolderChanged;
             watcher.Renamed += OnFolderChanged;
             watcher.EnableRaisingEvents = true;
@@ -207,6 +264,7 @@ public sealed class PhotoService : IPhotoService
         {
             _watcher.EnableRaisingEvents = false;
             _watcher.Created -= OnFolderChanged;
+            _watcher.Changed -= OnFolderChanged;
             _watcher.Deleted -= OnFolderChanged;
             _watcher.Renamed -= OnFolderChanged;
             _watcher.Dispose();
@@ -247,16 +305,10 @@ public sealed class PhotoService : IPhotoService
         SyncAutoRotation();
     }
 
-    /// <summary>只控制定时推进；关闭后图片模式、当前图片和手动「下一张」仍保持可用。</summary>
-    public void SetAutoRotation(bool enabled)
-    {
-        _config.SetPhotoAutoRotation(enabled);
-        SyncAutoRotation();
-    }
-
     private void SyncAutoRotation()
     {
-        if (Enabled && HasPhotos && _config.PhotoAutoRotation)
+        // 定时器的唯一启停入口：冻结原因（隐藏/禁用自动轮换）与可用状态都收敛到此判断。
+        if (!IsFrozen && Enabled && HasPhotos)
         {
             _timer.Interval = TimeSpan.FromSeconds(_config.PhotoInterval);
             _timer.Start();
@@ -264,6 +316,41 @@ public sealed class PhotoService : IPhotoService
         else
         {
             _timer.Stop();
+        }
+    }
+
+    public void Freeze(PhotoFreezeReason reason)
+    {
+        FreezeReason mask = ToMask(reason);
+        if ((_freezeReasons & mask) != 0)
+        {
+            return;
+        }
+
+        _freezeReasons |= mask;
+        SyncAutoRotation();
+        if (reason == PhotoFreezeReason.Hidden)
+        {
+            _syncDebounce.Stop();
+            // 让冻结期间在途的解码结果直接作废，避免隐藏后还回 UI 线程写图。
+            _decodeGeneration++;
+        }
+    }
+
+    public void Resume(PhotoFreezeReason reason)
+    {
+        FreezeReason mask = ToMask(reason);
+        if ((_freezeReasons & mask) == 0)
+        {
+            return;
+        }
+
+        _freezeReasons &= ~mask;
+        SyncAutoRotation();
+        if (reason == PhotoFreezeReason.Hidden && Enabled && HasPhotos)
+        {
+            // 隐藏期间文件可能被替换、删空或重新放入，恢复后按当前状态补一次解码。
+            DecodeCurrent();
         }
     }
 
@@ -323,13 +410,15 @@ public sealed class PhotoService : IPhotoService
                 index++;
             }
 
+            // 面板比例取决于硬件满列数：无电池机器少一列，裁剪比例必须与之一致。
+            bool hasBattery = _sampling.GetBattery().Percent.HasValue;
             foreach (string file in files)
             {
                 try
                 {
                     string target = Path.Combine(PhotoDirectory, $"{index:D2}.png");
                     index++;
-                    await Task.Run(() => CropAndSave(file, target));
+                    await Task.Run(() => CropAndSave(file, target, hasBattery));
                     saved++;
                 }
                 catch
@@ -349,7 +438,7 @@ public sealed class PhotoService : IPhotoService
 
     // ==== 裁剪 ====
     // 按面板实际宽高比裁剪并等比缩放：面板贴图时既不拉伸也不被 UniformToFill 二次裁切。
-    private static void CropAndSave(string source, string target)
+    private static void CropAndSave(string source, string target, bool hasBattery)
     {
         BitmapImage bitmap = new();
         bitmap.BeginInit();
@@ -358,7 +447,7 @@ public sealed class PhotoService : IPhotoService
         bitmap.EndInit();
         bitmap.Freeze();
 
-        double ratio = AppConstants.PhotoPanelAspect;
+        double ratio = AppConstants.PhotoPanelAspect(hasBattery);
         double sourceRatio = (double)bitmap.PixelWidth / bitmap.PixelHeight;
         int cropWidth;
         int cropHeight;
@@ -400,6 +489,12 @@ public sealed class PhotoService : IPhotoService
         {
             _currentImage = null;
             _dispatcher.InvokeAsync(() => Changed?.Invoke(this, EventArgs.Empty));
+            return;
+        }
+
+        // 隐藏冻结期间不启动解码（禁用自动轮换只停定时推进，仍允许显示与手动切换）。
+        if (IsHiddenFrozen)
+        {
             return;
         }
 
@@ -447,7 +542,7 @@ public sealed class PhotoService : IPhotoService
     /// </summary>
     private void OnTick(object? sender, EventArgs e)
     {
-        if (Enabled)
+        if (Enabled && !IsFrozen)
         {
             Next();
         }
