@@ -66,29 +66,22 @@ public sealed partial class IslandViewModel : ObservableObject
         _sampling.SetEnabledMetrics(_enabledMetrics);
 
         _sampling.SampleUpdated += OnSampleUpdated;
-        _sampling.MonitorFaulted += (_, args) =>
-        {
-            _error.Record(args.Source, args.Exception);
-            _log.Error($"监控采集异常（{args.Source}）", args.Exception);
-        };
-        _theme.ThemeChanged += (_, _) => ApplyTheme();
-        _photo.Changed += (_, _) => ApplyPhoto();
+        _sampling.MonitorFaulted += OnMonitorFaulted;
+        _theme.ThemeChanged += OnThemeChanged;
+        _photo.Changed += OnPhotoChanged;
         _photo.FilesChanged += OnPhotoFilesChanged;
-        _config.Changed += (_, _) => OnConfigChanged();
+        _config.Changed += OnConfigChanged;
 
         BuildColumns();
         ApplyTheme();
 
         _photo.Scan();
-        bool shouldRotate = _config.Photos && _photo.HasPhotos;
-        if (shouldRotate)
+        // 无图时 Scan 已把服务置为未启用；这里不再写回配置，
+        // 避免“已启用轮换但目录暂时为空”的设置在启动时被静默改成 photos:false。
+        if (_config.Photos && _photo.HasPhotos)
         {
             _theme.LockDark();
             _photo.SetEnabled(true);
-        }
-        else if (_config.Photos && !_photo.HasPhotos)
-        {
-            _photo.SetEnabled(false);
         }
 
         ApplyPhoto();
@@ -357,12 +350,10 @@ public sealed partial class IslandViewModel : ObservableObject
     {
         if (enable && !_photo.HasPhotos)
         {
+            // 选图是异步交互（async void）：这里只发起上传请求，不再根据此刻的 HasPhotos 回写 PhotoOn，
+            // 上传成功后会由 App 侧再次调用本命令真正开启，避免状态来回取反。
             UploadRequested?.Invoke();
-            if (!_photo.HasPhotos)
-            {
-                PhotoOn = false;
-                return;
-            }
+            return;
         }
 
         if (enable)
@@ -666,16 +657,36 @@ public sealed partial class IslandViewModel : ObservableObject
         PhotoOn = _photo.Enabled;
         PanelImage = PhotoOn ? _photo.CurrentImage : null;
 
+        if (PhotoOn)
+        {
+            // 目录清空后又放回图片时服务会自动恢复轮换，界面这里补上深色锁定，与手动开启保持同一状态。
+            if (!_theme.IsLocked)
+            {
+                _theme.LockDark();
+            }
+            return;
+        }
+
         // 图片被删空、读取失败或用户取消上传时轮换会自己关掉；此时必须解除深色锁定，
         // 否则界面会一直停在锁定主题、主题菜单也永久不可用。
-        if (!PhotoOn && _theme.IsLocked)
+        if (_theme.IsLocked)
         {
             _theme.RestoreUserTheme();
             _log.Info("轮换图不可用，已恢复用户主题");
         }
     }
 
-    private void OnConfigChanged()
+    private void OnMonitorFaulted(object? sender, MonitorFaultedEventArgs args)
+    {
+        _error.Record(args.Source, args.Exception);
+        _log.Error($"监控采集异常（{args.Source}）", args.Exception);
+    }
+
+    private void OnThemeChanged(object? sender, EventArgs e) => ApplyTheme();
+
+    private void OnPhotoChanged(object? sender, EventArgs e) => ApplyPhoto();
+
+    private void OnConfigChanged(object? sender, EventArgs e)
     {
         PhotoIntervalSeconds = _config.PhotoInterval;
         OnPropertyChanged(nameof(PhotoAutoRotation));
@@ -738,9 +749,16 @@ public sealed partial class IslandViewModel : ObservableObject
         }
     }
 
+    /// <summary>显示设置变化（分辨率调整、主屏切换）后重新计算缩放比例与窗口宽度。</summary>
+    public void RefreshScreenMetrics() => UpdateScale();
+
     public void Dispose()
     {
         _sampling.SampleUpdated -= OnSampleUpdated;
+        _sampling.MonitorFaulted -= OnMonitorFaulted;
+        _theme.ThemeChanged -= OnThemeChanged;
+        _photo.Changed -= OnPhotoChanged;
         _photo.FilesChanged -= OnPhotoFilesChanged;
+        _config.Changed -= OnConfigChanged;
     }
 }

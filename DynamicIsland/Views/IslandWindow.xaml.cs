@@ -2,6 +2,8 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Media3D;
+using Microsoft.Win32;
 using DynamicIsland.Models;
 using DynamicIsland.Native;
 using DynamicIsland.ViewModels;
@@ -17,6 +19,7 @@ public partial class IslandWindow : Window
     private double _lastWidth;
     // 当前可见高度（DIP）：DPI 变化后要按同一高度重建区域，缓存下来免去重复推算。
     private double _visibleHeight;
+    private MenuItem? _photoRotateItem;
 
     // 区域宽度的取整余量：右边缘按像素向上取整会多出 1~2 像素的透明硬边。
     private const double RegionWidthInset = 2;
@@ -38,17 +41,33 @@ public partial class IslandWindow : Window
         _viewModel.HideRequested += () => SetCollapsedAppearance(true);
         _viewModel.ShowRequested += () => SetCollapsedAppearance(false);
         _viewModel.ResetPositionRequested += ResetPosition;
-
-        // 第二实例激活透明窗口时会触发 Activated，此时才真正恢复托盘折叠状态。
-        Activated += (_, _) =>
-        {
-            if (_viewModel.Collapsed)
-            {
-                _viewModel.RestoreFromTrayCommand.Execute(null);
-            }
-        };
+        // 不再用窗口 Activated 恢复托盘折叠：从托盘打开模态设置后关闭，焦点回到主窗也会触发 Activated，
+        // 会把用户没有点恢复的灵动岛弹出来。第二实例激活由 App.ActivateMainWindow 显式调用 RestoreFromTray。
 
         BuildContextMenu();
+        try
+        {
+            SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
+        }
+        catch
+        {
+            // 非交互会话无法挂接系统事件时忽略，不影响主窗口。
+        }
+
+        Closed += (_, _) =>
+        {
+            try
+            {
+                SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+            }
+            catch
+            {
+                // 与挂接失败同理。
+            }
+
+            _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
+            _viewModel.PropertyChanged -= OnPhotoOnPropertyChanged;
+        };
 
         // ==== 拖动 ====
         // 齿轮按钮保留自己的点击命令，其余区域拖动整个窗口。
@@ -95,6 +114,11 @@ public partial class IslandWindow : Window
         {
             Show();
         }
+
+        // 从托盘恢复时置前：Topmost 关闭时窗口可能被其他窗口盖住，仅恢复不透明度用户看不到变化。
+        Activate();
+        nint handle = _handle != nint.Zero ? _handle : new WindowInteropHelper(this).EnsureHandle();
+        WindowApi.BringToFront(handle);
     }
 
     private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -117,6 +141,50 @@ public partial class IslandWindow : Window
     {
         base.OnDpiChanged(oldDpi, newDpi);
         UpdateRegion(_visibleHeight);
+    }
+
+    /// <summary>系统显示设置变化（分辨率、缩放、主屏切换）事件，可能来自后台线程，切回 UI 线程处理。</summary>
+    private void OnDisplaySettingsChanged(object? sender, EventArgs e)
+    {
+        if (Dispatcher.HasShutdownStarted)
+        {
+            return;
+        }
+
+        _ = Dispatcher.InvokeAsync(() => HandleDisplaySettingsChanged());
+    }
+
+    /// <summary>重新计算缩放并把窗口夹回可见的虚拟屏幕区域，避免窗口停在已断开的显示器上。</summary>
+    private void HandleDisplaySettingsChanged()
+    {
+        _viewModel.RefreshScreenMetrics();
+
+        if (!_positioned)
+        {
+            ApplyGeometry();
+            return;
+        }
+
+        double left = SystemParameters.VirtualScreenLeft;
+        double top = SystemParameters.VirtualScreenTop;
+        double right = left + SystemParameters.VirtualScreenWidth;
+        double bottom = top + SystemParameters.VirtualScreenHeight;
+        double width = Width > 0 ? Width : _lastWidth;
+        double height = Height > 0
+            ? Height
+            : (AppConstants.StripHeight + AppConstants.MorphWindowPad) * _viewModel.Fit;
+
+        // 窗口完全落在可见区域之外（例如所在副屏被拔掉）：回到主屏顶部中央。
+        if (Left + width <= left || Left >= right || Top + height <= top || Top >= bottom)
+        {
+            _positioned = false;
+            ApplyGeometry();
+            return;
+        }
+
+        Left = Math.Min(Math.Max(Left, left), Math.Max(left, right - width));
+        Top = Math.Min(Math.Max(Top, top), Math.Max(top, bottom - height));
+        ApplyGeometry();
     }
 
     private void ApplyGeometry()
@@ -287,17 +355,13 @@ public partial class IslandWindow : Window
         menu.Items.Add(topmost);
 
         MenuItem photoRotate = new() { Header = "图片轮换", IsCheckable = true };
+        _photoRotateItem = photoRotate;
 
         // 勾选状态只跟随 VM，不再双向绑定：绑定会绕过命令直接把 PhotoOn 改成目标值，
         // 命令再读 IsChecked 时已经被绑定期改过一次，容易出现"点了没反应/反着来"。
+        // 处理器用具名方法保存，窗口关闭时可退订，避免匿名 lambda 无法解除订阅。
         void SyncPhotoCheck() => photoRotate.IsChecked = _viewModel.PhotoOn;
-        _viewModel.PropertyChanged += (_, args) =>
-        {
-            if (args.PropertyName == nameof(IslandViewModel.PhotoOn))
-            {
-                SyncPhotoCheck();
-            }
-        };
+        _viewModel.PropertyChanged += OnPhotoOnPropertyChanged;
         photoRotate.Click += (_, _) =>
         {
             // 用当前真实状态取反，菜单项自己的 IsChecked 只是展示。
@@ -406,11 +470,23 @@ public partial class IslandWindow : Window
         selectPhotoMenu.IsEnabled = names.Count > 0;
     }
 
+    private void OnPhotoOnPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
+    {
+        if (args.PropertyName == nameof(IslandViewModel.PhotoOn) && _photoRotateItem is not null)
+        {
+            _photoRotateItem.IsChecked = _viewModel.PhotoOn;
+        }
+    }
+
     private static bool IsButtonSource(DependencyObject? source)
     {
         while (source is not null && source is not Button)
         {
-            source = VisualTreeHelper.GetParent(source);
+            // OriginalSource 可能是 Run 这类 FrameworkContentElement，没有 Visual 父级，
+            // 直接走 VisualTreeHelper.GetParent 会抛 InvalidOperationException，这里按类型分流。
+            source = source is Visual or Visual3D
+                ? VisualTreeHelper.GetParent(source)
+                : LogicalTreeHelper.GetParent(source);
         }
 
         return source is Button;

@@ -175,6 +175,7 @@
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate>
                                             <CheckBox Content="{Binding Label}" IsChecked="{Binding IsEnabled, Mode=TwoWay}"
+                                                      IsEnabled="{Binding IsSupported}"
                                                       Margin="0,2,0,0"
                                                       Foreground="{Binding DataContext.Palette.Text, RelativeSource={RelativeSource AncestorType=Window}}" />
                                         </DataTemplate>

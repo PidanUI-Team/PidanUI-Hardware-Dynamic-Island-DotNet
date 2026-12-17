@@ -15,6 +15,7 @@
 	<AssemblyVersion>1.1.5.1</AssemblyVersion>
 	<Company>PidanUI Team</Company>
 	<Copyright>2026 PidanUI Team</Copyright>
+	<ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|AnyCPU'">

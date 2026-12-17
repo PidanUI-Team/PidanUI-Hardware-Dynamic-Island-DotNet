@@ -665,7 +665,9 @@ public partial class App : Application
                 return;
             }
 
-            if (_reportWindow is null || _reportViewModel is null || !_reportWindow.IsLoaded)
+            // 只在窗口不存在时重建：IsLoaded 在 Show() 完成前为 false，
+            // 用它当条件会在同一轮内重复 new 并丢弃尚未关闭的旧窗口。
+            if (_reportWindow is null || _reportViewModel is null)
             {
                 // ReportWindow 构造函数已订阅 CloseRequested；这里不再重复订阅，
                 // 否则窗口自身 Close() 触发 Closed 置空字段后，第二个处理器会空引用。

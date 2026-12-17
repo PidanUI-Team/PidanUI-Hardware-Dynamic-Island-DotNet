@@ -40,7 +40,9 @@ public sealed partial class SettingsViewModel : ObservableObject
                 pair.Key,
                 pair.Value,
                 () => _island.IsMetricEnabled(pair.Key),
-                enabled => _island.SetMetricEnabled(pair.Key, enabled)))
+                enabled => _island.SetMetricEnabled(pair.Key, enabled),
+                // 台式机没有电池：电池列开关置灰，避免用户反复切换一个硬件上不存在的监控项。
+                () => pair.Key != MetricKind.Battery || _island.HasBattery))
             .ToArray();
     }
 
@@ -82,6 +84,7 @@ public sealed partial class SettingsViewModel : ObservableObject
                 OnPropertyChanged(nameof(SilentRestart));
                 break;
             case nameof(IslandViewModel.MetricFlagsRevision):
+            case nameof(IslandViewModel.HasBattery):
                 foreach (MetricToggleViewModel option in MetricOptions)
                 {
                     option.Refresh();
@@ -154,8 +157,15 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
         set
         {
+            // 列表重建期间 ComboBox 会先写回 -1（无选中），不能当成"选了全部"，
+            // 否则每次刷新可选卡集合都会把用户指定的 GPU 静默重置成"全部（取最大）"。
+            if (value < 0)
+            {
+                return;
+            }
+
             int index;
-            if (value <= 0)
+            if (value == 0)
             {
                 index = -1;
             }

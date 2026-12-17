@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IO;
 using System.Windows;
 using System.Windows.Media;
@@ -5,6 +6,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using DynamicIsland.Models;
 using DynamicIsland.Services.Interfaces;
+using MonitorModule;
 
 namespace DynamicIsland.Services;
 
@@ -12,6 +14,7 @@ namespace DynamicIsland.Services;
 public sealed class PhotoService : IPhotoService
 {
     private readonly IConfigService _config;
+    private readonly ISamplingService _sampling;
     private readonly Dispatcher _dispatcher;
     private readonly DispatcherTimer _timer;
     // 文件夹变化防抖：一次改名/保存会连发多个事件，合并成一次同步再通知。
@@ -24,13 +27,32 @@ public sealed class PhotoService : IPhotoService
     private int _decodeGeneration;
     private ImageSource? _currentImage;
 
+    // 文件排序：纯数字文件名按数值比较，保证 100.png 排在 99.png 之后而不是按字符串落到 10.png 与 11.png 之间；
+    // 其余文件名（用户自行放入的）仍按 Ordinal 排序。
+    private static readonly IComparer<string> PhotoPathComparer = Comparer<string>.Create(ComparePhotoPath);
+
+    private static int ComparePhotoPath(string left, string right)
+    {
+        string leftName = Path.GetFileNameWithoutExtension(left);
+        string rightName = Path.GetFileNameWithoutExtension(right);
+        bool leftNumeric = int.TryParse(leftName, NumberStyles.None, CultureInfo.InvariantCulture, out int leftIndex);
+        bool rightNumeric = int.TryParse(rightName, NumberStyles.None, CultureInfo.InvariantCulture, out int rightIndex);
+        if (leftNumeric && rightNumeric)
+        {
+            return leftIndex.CompareTo(rightIndex);
+        }
+
+        return StringComparer.Ordinal.Compare(left, right);
+    }
+
     // ==== 构造 ====
     // 定时器回调必须在构造期绑定为实例方法：字段初始化器不能引用实例方法，
     // 而旧的静态 OnTick 靠 sender 反推服务——Tick 的 sender 其实是 DispatcherTimer 本身，
     // 该判断恒为 false，导致自动轮换从未推进索引（只有手动「下一张图片」能切图）。
-    public PhotoService(IConfigService config, Dispatcher dispatcher)
+    public PhotoService(IConfigService config, ISamplingService sampling, Dispatcher dispatcher)
     {
         _config = config;
+        _sampling = sampling;
         _dispatcher = dispatcher;
         _timer = new DispatcherTimer(
             TimeSpan.FromSeconds(config.PhotoInterval), DispatcherPriority.Background, OnTick, dispatcher);
@@ -54,8 +76,9 @@ public sealed class PhotoService : IPhotoService
     public IReadOnlyList<string> PhotoNames => _files
         .Select((path, index) =>
         {
-            string name = Path.GetFileName(path).TrimEnd(".png").ToString();
-            return string.IsNullOrEmpty(name) ? index.ToString() : name;
+            // 必须用 GetFileNameWithoutExtension：TrimEnd(".png") 会把文件名末尾的 p/n/g/. 一并裁掉。
+            string name = Path.GetFileNameWithoutExtension(path);
+            return string.IsNullOrEmpty(name) ? index.ToString(CultureInfo.InvariantCulture) : name;
         })
         .ToArray();
 
@@ -72,7 +95,7 @@ public sealed class PhotoService : IPhotoService
         {
             Directory.CreateDirectory(PhotoDirectory);
             _files = Directory.GetFiles(PhotoDirectory, "*.png")
-                .OrderBy(path => path, StringComparer.Ordinal)
+                .OrderBy(path => path, PhotoPathComparer)
                 .ToArray();
         }
         catch
@@ -115,7 +138,7 @@ public sealed class PhotoService : IPhotoService
         {
             Directory.CreateDirectory(PhotoDirectory);
             _files = Directory.GetFiles(PhotoDirectory, "*.png")
-                .OrderBy(path => path, StringComparer.Ordinal)
+                .OrderBy(path => path, PhotoPathComparer)
                 .ToArray();
         }
         catch
@@ -132,6 +155,14 @@ public sealed class PhotoService : IPhotoService
             {
                 Changed?.Invoke(this, EventArgs.Empty);
             }
+            return;
+        }
+
+        // 目录被重新放入图片：用户此前启用了轮换（配置仍为 true）但服务因空目录自停，
+        // 这里自动恢复，并通过已有的 Changed 事件通知界面重新锁定主题、刷新面板。
+        if (_config.Photos && !Enabled)
+        {
+            SetEnabled(true);
             return;
         }
 
@@ -162,9 +193,10 @@ public sealed class PhotoService : IPhotoService
             Directory.CreateDirectory(PhotoDirectory);
             FileSystemWatcher watcher = new(PhotoDirectory, "*.png")
             {
-                NotifyFilter = NotifyFilters.FileName,
+                NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite,
             };
             watcher.Created += OnFolderChanged;
+            watcher.Changed += OnFolderChanged;
             watcher.Deleted += OnFolderChanged;
             watcher.Renamed += OnFolderChanged;
             watcher.EnableRaisingEvents = true;
@@ -207,6 +239,7 @@ public sealed class PhotoService : IPhotoService
         {
             _watcher.EnableRaisingEvents = false;
             _watcher.Created -= OnFolderChanged;
+            _watcher.Changed -= OnFolderChanged;
             _watcher.Deleted -= OnFolderChanged;
             _watcher.Renamed -= OnFolderChanged;
             _watcher.Dispose();
@@ -323,13 +356,15 @@ public sealed class PhotoService : IPhotoService
                 index++;
             }
 
+            // 面板比例取决于硬件满列数：无电池机器少一列，裁剪比例必须与之一致。
+            bool hasBattery = _sampling.GetBattery().Percent.HasValue;
             foreach (string file in files)
             {
                 try
                 {
                     string target = Path.Combine(PhotoDirectory, $"{index:D2}.png");
                     index++;
-                    await Task.Run(() => CropAndSave(file, target));
+                    await Task.Run(() => CropAndSave(file, target, hasBattery));
                     saved++;
                 }
                 catch
@@ -349,7 +384,7 @@ public sealed class PhotoService : IPhotoService
 
     // ==== 裁剪 ====
     // 按面板实际宽高比裁剪并等比缩放：面板贴图时既不拉伸也不被 UniformToFill 二次裁切。
-    private static void CropAndSave(string source, string target)
+    private static void CropAndSave(string source, string target, bool hasBattery)
     {
         BitmapImage bitmap = new();
         bitmap.BeginInit();
@@ -358,7 +393,7 @@ public sealed class PhotoService : IPhotoService
         bitmap.EndInit();
         bitmap.Freeze();
 
-        double ratio = AppConstants.PhotoPanelAspect;
+        double ratio = AppConstants.PhotoPanelAspect(hasBattery);
         double sourceRatio = (double)bitmap.PixelWidth / bitmap.PixelHeight;
         int cropWidth;
         int cropHeight;
