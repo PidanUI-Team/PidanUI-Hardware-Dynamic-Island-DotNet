@@ -66,7 +66,7 @@ public static class AppConstants
     public const string ConfigFile = "config.json";
     public const string PhotoFolder = "carousel";
 
-    public const string skipUacServiceName = "PDUIHWDI_SkipUACService.exe";
+    public const string skipUacServiceFileName = "PDUIHWDI_SkipUACService.exe";
 
     /// <summary>列宽定义；电池列由硬件能力决定是否加入。</summary>
     public static readonly (string Key, string Label, double Width)[] AllColumns =

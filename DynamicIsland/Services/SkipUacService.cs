@@ -66,10 +66,10 @@ public sealed class SkipUacService : ISkipUacService
 
             if (enabled)
             {
-                string servicePath = Path.Combine(AppContext.BaseDirectory, AppConstants.skipUacServiceName);
+                string servicePath = Path.Combine(AppContext.BaseDirectory, AppConstants.skipUacServiceFileName);
                 if (!File.Exists(servicePath))
                 {
-                    throw new FileNotFoundException($"未找到 {AppConstants.skipUacServiceName}，请确认服务程序已随主程序发布", servicePath);
+                    throw new FileNotFoundException($"未找到 {AppConstants.skipUacServiceFileName}，请确认服务程序已随主程序发布", servicePath);
                 }
                 if (!IsInstalled)
                 {
