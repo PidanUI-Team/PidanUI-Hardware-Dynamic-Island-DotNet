@@ -394,6 +394,12 @@ public sealed partial class IslandViewModel : ObservableObject
         // 「禁用自动轮换」复用图片轮换冻结机制，不再另写一套定时器启停逻辑。
         if (enabled)
         {
+            // 窗口仍处于托盘隐藏状态时启用自动轮换，先补上隐藏冻结，避免不可见时开始轮换。
+            if (Collapsed)
+            {
+                _photo.Freeze(PhotoFreezeReason.Hidden);
+            }
+
             _photo.Resume(PhotoFreezeReason.AutoRotation);
         }
         else
@@ -500,7 +506,12 @@ public sealed partial class IslandViewModel : ObservableObject
         // 窗口看不见时没人看数值，继续采样只是白烧 CPU；冻结比 Stop/Start 便宜，且读数会定格。
         FreezeSampling("灵动岛收起为托盘图标");
         // 窗口隐藏时同步冻结图片轮换：停止定时推进与后台解码，避免不可见时继续解 1200px PNG。
-        _photo.Freeze(PhotoFreezeReason.Hidden);
+        // 已禁用自动轮换时图片轮换本就处于冻结状态，不重复叠加隐藏冻结。
+        if (PhotoAutoRotation)
+        {
+            _photo.Freeze(PhotoFreezeReason.Hidden);
+        }
+
         _tray.Show();
         _log.Info("灵动岛已收起为托盘图标");
     }
