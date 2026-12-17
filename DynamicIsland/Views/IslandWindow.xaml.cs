@@ -354,7 +354,7 @@ public partial class IslandWindow : Window
         topmost.Command = _viewModel.ToggleTopmostCommand;
         menu.Items.Add(topmost);
 
-        MenuItem photoRotate = new() { Header = "图片轮换", IsCheckable = true };
+        MenuItem photoRotate = new() { Header = "图片背景", IsCheckable = true };
         _photoRotateItem = photoRotate;
 
         // 勾选状态只跟随 VM，不再双向绑定：绑定会绕过命令直接把 PhotoOn 改成目标值，
@@ -375,7 +375,7 @@ public partial class IslandWindow : Window
         menu.Items.Add(Menu("重置灵动岛位置", _viewModel.ResetPositionCommand));
         menu.Items.Add(Menu("更多设置…", _viewModel.OpenSettingsCommand));
         menu.Items.Add(new Separator());
-        menu.Items.Add(Menu("上传轮换图…", _viewModel.UploadPhotosCommand));
+        menu.Items.Add(Menu("上传背景图…", _viewModel.UploadPhotosCommand));
         menu.Items.Add(selectPhotoMenu);
         MenuItem nextPhoto = Menu("下一张图片", _viewModel.NextPhotoCommand);
         nextPhoto.SetBinding(MenuItem.IsEnabledProperty,
@@ -467,7 +467,8 @@ public partial class IslandWindow : Window
             });
         }
 
-        selectPhotoMenu.IsEnabled = names.Count > 0;
+        // 图片背景关闭时不可选择；无可用图片时同样置灰。
+        selectPhotoMenu.IsEnabled = _viewModel.PhotoOn && names.Count > 0;
     }
 
     private void OnPhotoOnPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)

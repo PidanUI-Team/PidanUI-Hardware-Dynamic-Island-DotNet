@@ -118,7 +118,6 @@ public partial class App : Application
         tray.Initialize(
             () => Dispatcher.Invoke(() => _viewModel.RestoreFromTrayCommand.Execute(null)),
             () => Dispatcher.Invoke(OpenSettings),
-            () => Dispatcher.Invoke(OpenUploadDialog),
             () => Dispatcher.Invoke(ExitApplication));
 
         _services.GetRequiredService<ISamplingService>().Start();

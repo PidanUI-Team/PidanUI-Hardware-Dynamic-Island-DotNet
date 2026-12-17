@@ -100,7 +100,7 @@
                             </StackPanel>
 
                             <StackPanel Margin="0,14,0,0">
-                                <TextBlock Text="图片轮换" FontSize="11" Foreground="{Binding Palette.Muted}" />
+                                <TextBlock Text="图片背景" FontSize="11" Foreground="{Binding Palette.Muted}" />
                                 <CheckBox Margin="0,4,0,0" IsChecked="{Binding PhotoOn}"
                                           Content="启用" Foreground="{Binding Palette.Text}" />
                             </StackPanel>
@@ -130,7 +130,7 @@
                                       Foreground="{Binding Palette.Text}"
                                       ToolTip="开启后图片保持不动，仍可通过右键菜单手动切换" />
 
-                            <Button Margin="0,10,0,0" Height="30" Content="上传轮换图…"
+                            <Button Margin="0,10,0,0" Height="30" Content="上传背景图…"
                                     Command="{Binding UploadPhotosCommand}" />
 
                             <Separator Margin="0,14,0,10" Background="{Binding Palette.CardStroke}" />

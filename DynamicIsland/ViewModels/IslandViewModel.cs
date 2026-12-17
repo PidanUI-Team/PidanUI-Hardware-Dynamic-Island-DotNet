@@ -379,7 +379,7 @@ public sealed partial class IslandViewModel : ObservableObject
         }
 
         PhotoOn = _photo.Enabled;
-        _log.Info($"图片轮换已{(PhotoOn ? "开启" : "关闭")}");
+        _log.Info($"图片背景已{(PhotoOn ? "开启" : "关闭")}");
     }
 
     [RelayCommand]
