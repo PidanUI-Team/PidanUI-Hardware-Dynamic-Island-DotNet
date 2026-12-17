@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.IO;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -11,11 +12,16 @@ namespace DynamicIsland.Services;
 
 /// <summary>
 /// 旧配置兼容：只替换已知键，未知键原样写回；写盘采用临时文件原子替换。
+/// 串行化与磁盘写入由后台单线程执行，UI 线程只做内存修改与序列化快照，不再同步落盘。
 /// 所有设置都落在 config.json，不写注册表。
 /// </summary>
-public sealed class ConfigService : IConfigService
+public sealed class ConfigService : IConfigService, IDisposable
 {
     private readonly JsonObject _root;
+    // 配置写盘队列：调用线程只入队快照，后台单线程按顺序执行临时文件替换，保证写在界面前后有序。
+    private readonly BlockingCollection<(string Json, bool Backup)> _pendingSaves = new();
+    private readonly Task _writer;
+    private bool _disposed;
     // 配置键与监控项的映射；未写入配置的项默认启用。
     private static readonly IReadOnlyDictionary<MetricKind, string> MetricKeys =
         new Dictionary<MetricKind, string>
@@ -38,6 +44,8 @@ public sealed class ConfigService : IConfigService
 
     public ConfigService()
     {
+        _writer = Task.Run(WriteLoop);
+
         // 配置随程序放在安装目录，避免用户目录策略/权限差异；目录不可写时主程序会先提权。
         ConfigPath = Path.Combine(AppContext.BaseDirectory, AppConstants.ConfigFile);
         _root = Load();
@@ -322,36 +330,90 @@ public sealed class ConfigService : IConfigService
 
     private void Save()
     {
+        if (_disposed)
+        {
+            return;
+        }
+
+        // 调用线程只做内存序列化快照，磁盘写入交给后台单线程；备份标记随快照一并交接。
+        bool backup = _backupOriginalBeforeSave;
+        _backupOriginalBeforeSave = false;
+        string json;
         try
         {
-            string? folder = Path.GetDirectoryName(ConfigPath);
-            if (!string.IsNullOrEmpty(folder))
-            {
-                Directory.CreateDirectory(folder);
-            }
-
-            if (_backupOriginalBeforeSave)
-            {
-                try
-                {
-                    File.Copy(ConfigPath, ConfigPath + ".bak", overwrite: true);
-                }
-                catch
-                {
-                    // 备份失败不阻塞保存。
-                }
-
-                _backupOriginalBeforeSave = false;
-            }
-
-            string temp = ConfigPath + ".tmp";
-            File.WriteAllText(temp, _root.ToJsonString(_options));
-            File.Move(temp, ConfigPath, overwrite: true);
+            json = _root.ToJsonString(_options);
         }
         catch
         {
-            // 配置写失败不影响主程序运行。
+            _backupOriginalBeforeSave = backup;
+            return;
         }
+
+        try
+        {
+            _pendingSaves.Add((json, backup));
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException)
+        {
+            // 与 Dispose 并发时队列已关闭，退出阶段丢弃本次写盘即可。
+        }
+    }
+
+    private void WriteLoop()
+    {
+        foreach ((string json, bool backup) in _pendingSaves.GetConsumingEnumerable())
+        {
+            try
+            {
+                string? folder = Path.GetDirectoryName(ConfigPath);
+                if (!string.IsNullOrEmpty(folder))
+                {
+                    Directory.CreateDirectory(folder);
+                }
+
+                if (backup)
+                {
+                    try
+                    {
+                        File.Copy(ConfigPath, ConfigPath + ".bak", overwrite: true);
+                    }
+                    catch
+                    {
+                        // 备份失败不阻塞保存。
+                    }
+                }
+
+                string temp = ConfigPath + ".tmp";
+                File.WriteAllText(temp, json);
+                File.Move(temp, ConfigPath, overwrite: true);
+            }
+            catch
+            {
+                // 配置写失败不影响主程序运行。
+            }
+        }
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        _pendingSaves.CompleteAdding();
+        try
+        {
+            // 退出前等待未落盘的配置写完，避免刚改的设置丢失。
+            _ = _writer.Wait(TimeSpan.FromSeconds(1));
+        }
+        catch
+        {
+            // 退出路径不抛异常。
+        }
+
+        _pendingSaves.Dispose();
     }
 
     private void SaveAndNotify()

@@ -25,6 +25,12 @@ public interface IPhotoService : IDisposable
     void SetEnabled(bool enabled);
     void SetInterval(int seconds);
     void SetAutoRotation(bool enabled);
+    /// <summary>
+    /// 冻结轮换：停在当前图片，不推进索引、不启动解码；供灵动岛隐藏（收起为托盘）时省掉后台开销。
+    /// </summary>
+    void Freeze();
+    /// <summary>解除冻结：按当前启用状态与配置恢复自动轮换，并补解冻期间错过的解码。</summary>
+    void Resume();
     /// <summary>按目录序号直接切换到指定轮换图。</summary>
     void Select(int index);
     void Next();

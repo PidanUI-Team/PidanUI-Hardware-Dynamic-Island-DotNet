@@ -18,6 +18,13 @@ public sealed class RingGauge : Control
     // 画笔只在画刷/粗细变化时重建，避免每次 OnRender 都新分配。
     private Pen? _trackPen;
     private Pen? _accentPen;
+
+    // 圆弧几何体缓存：只有值、圆心或半径实际变化时才重建并冻结，
+    // OnRender 因画笔/布局重绘复用时不再每帧新建 StreamGeometry 与上下文。
+    private StreamGeometry? _arcGeometry;
+    private double _geometryValue = double.NaN;
+    private double _geometryRadius = double.NaN;
+    private Point _geometryCenter;
     public static readonly DependencyProperty ValueProperty = DependencyProperty.Register(
         nameof(Value), typeof(double), typeof(RingGauge),
         new FrameworkPropertyMetadata(0.0, FrameworkPropertyMetadataOptions.AffectsRender));
@@ -79,6 +86,21 @@ public sealed class RingGauge : Control
             return;
         }
 
+        StreamGeometry geometry = GetOrCreateArcGeometry(value, radius, center);
+        Pen accentPen = GetOrCreatePen(AccentBrush, Thickness, ref _accentPen);
+        drawingContext.DrawGeometry(null, accentPen, geometry);
+    }
+
+    private StreamGeometry GetOrCreateArcGeometry(double value, double radius, Point center)
+    {
+        if (_arcGeometry is not null
+            && _geometryValue == value
+            && _geometryRadius == radius
+            && _geometryCenter == center)
+        {
+            return _arcGeometry;
+        }
+
         // 满值时留 0.01 度缺口，避免起终点重合导致圆弧消失。
         double sweep = value * 359.99;
         Point start = PointAt(center, radius, -90);
@@ -91,8 +113,12 @@ public sealed class RingGauge : Control
             context.ArcTo(end, new Size(radius, radius), 0, sweep > 180, SweepDirection.Clockwise, true, false);
         }
 
-        Pen accentPen = GetOrCreatePen(AccentBrush, Thickness, ref _accentPen);
-        drawingContext.DrawGeometry(null, accentPen, geometry);
+        geometry.Freeze();
+        _arcGeometry = geometry;
+        _geometryValue = value;
+        _geometryRadius = radius;
+        _geometryCenter = center;
+        return geometry;
     }
 
     private static Pen GetOrCreatePen(Brush brush, double thickness, ref Pen? cache)

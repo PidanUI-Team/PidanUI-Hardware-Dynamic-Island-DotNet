@@ -243,28 +243,53 @@ public sealed partial class IslandViewModel : ObservableObject
     /// </summary>
     public IReadOnlyList<int> UsableGpuIndices { get; private set; } = [];
 
+    // 有效 GPU 集合定死标志：确定后不再逐拍重建集合，也不再分配通知（热插拔 GPU 极罕见）。
+    private bool _usableGpuSetFinalized;
+
     public bool HasMultipleGpus => UsableGpuIndices.Count > 1;
 
     /// <summary>
     /// 按"同名分组 + 采样有效性"刷新可展示列表：
     /// - 名字唯一的卡始终保留，避免把空闲的正常卡误判为降级；
     /// - 同名组只留曾采到有效值的卡；整组都还没数据时先全留，等采样稳定再收敛。
-    /// 集合不变时跳过，省掉每拍刷 UI 的通知。
+    /// 集合一旦确定（采样已给出有效卡，或没有需要收敛的同名分组）就定死，不再每拍重建。
     /// </summary>
     private void RefreshUsableGpuIndices()
     {
-        IReadOnlyList<int> usable = GpuCatalog.GetUsableIndices(
-            _deviceInfo.GpuNames, _sampling.ActiveGpuIndices);
-
-        if (usable.Count == UsableGpuIndices.Count
-            && usable.Zip(UsableGpuIndices).All(pair => pair.First == pair.Second))
+        if (_usableGpuSetFinalized)
         {
             return;
         }
 
-        UsableGpuIndices = usable;
-        OnPropertyChanged(nameof(UsableGpuIndices));
-        OnPropertyChanged(nameof(HasMultipleGpus));
+        IReadOnlyList<string> names = _deviceInfo.GpuNames;
+        IReadOnlyList<int> active = _sampling.ActiveGpuIndices;
+        IReadOnlyList<int> usable = GpuCatalog.GetUsableIndices(names, active);
+
+        if (usable.Count != UsableGpuIndices.Count
+            || !usable.Zip(UsableGpuIndices).All(pair => pair.First == pair.Second))
+        {
+            UsableGpuIndices = usable;
+            OnPropertyChanged(nameof(UsableGpuIndices));
+            OnPropertyChanged(nameof(HasMultipleGpus));
+        }
+
+        bool hasSameNameGroup = false;
+        for (int i = 0; i < names.Count && !hasSameNameGroup; i++)
+        {
+            for (int j = i + 1; j < names.Count; j++)
+            {
+                if (string.Equals(names[i], names[j], StringComparison.OrdinalIgnoreCase))
+                {
+                    hasSameNameGroup = true;
+                    break;
+                }
+            }
+        }
+
+        _usableGpuSetFinalized = active.Count > 0
+            || names.Count == 0
+            || !_enabledMetrics.Contains(MetricKind.Gpu)
+            || !hasSameNameGroup;
     }
 
     /// <summary>
@@ -472,6 +497,8 @@ public sealed partial class IslandViewModel : ObservableObject
         HideRequested?.Invoke();
         // 窗口看不见时没人看数值，继续采样只是白烧 CPU；冻结比 Stop/Start 便宜，且读数会定格。
         FreezeSampling("灵动岛收起为托盘图标");
+        // 窗口隐藏时同步冻结图片轮换：停止定时推进与后台解码，避免不可见时继续解 1200px PNG。
+        _photo.Freeze();
         _tray.Show();
         _log.Info("灵动岛已收起为托盘图标");
     }
@@ -482,6 +509,7 @@ public sealed partial class IslandViewModel : ObservableObject
         Collapsed = false;
         _tray.Hide();
         ResumeSampling("灵动岛从托盘恢复");
+        _photo.Resume();
         _log.Info("灵动岛已从托盘恢复");
         ShowRequested?.Invoke();
     }
@@ -722,6 +750,8 @@ public sealed partial class IslandViewModel : ObservableObject
         if (changed)
         {
             _enabledMetrics = enabled;
+            // GPU 监控项重新启用时允许重新判定一次可用卡集合（启用后随即重新定死）。
+            _usableGpuSetFinalized = false;
             // SetEnabledMetrics 会在列集合变化时重启采样时钟，让各列从同一拍开始。
             _sampling.SetEnabledMetrics(enabled);
             BuildColumns();

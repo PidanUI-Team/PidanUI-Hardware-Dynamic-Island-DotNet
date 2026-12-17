@@ -21,6 +21,8 @@ public sealed class PhotoService : IPhotoService
     private readonly DispatcherTimer _syncDebounce;
     private FileSystemWatcher? _watcher;
     private bool _uploading;
+    // 冻结状态：窗口隐藏时停在当前图，不轮换也不启动解码，恢复时补解码。
+    private bool _frozen;
     private string[] _files = [];
     private int _index;
     // 解码代次：慢图解码完成时若已切换到下一张，直接丢弃，不覆盖当前图。
@@ -289,7 +291,7 @@ public sealed class PhotoService : IPhotoService
 
     private void SyncAutoRotation()
     {
-        if (Enabled && HasPhotos && _config.PhotoAutoRotation)
+        if (!_frozen && Enabled && HasPhotos && _config.PhotoAutoRotation)
         {
             _timer.Interval = TimeSpan.FromSeconds(_config.PhotoInterval);
             _timer.Start();
@@ -297,6 +299,36 @@ public sealed class PhotoService : IPhotoService
         else
         {
             _timer.Stop();
+        }
+    }
+
+    public void Freeze()
+    {
+        if (_frozen)
+        {
+            return;
+        }
+
+        _frozen = true;
+        _timer.Stop();
+        _syncDebounce.Stop();
+        // 让冻结期间在途的解码结果直接作废，避免冻结后还回 UI 线程写图。
+        _decodeGeneration++;
+    }
+
+    public void Resume()
+    {
+        if (!_frozen)
+        {
+            return;
+        }
+
+        _frozen = false;
+        SyncAutoRotation();
+        // 冻结期间文件可能被替换、删空或重新放入，恢复后按当前状态补一次解码。
+        if (Enabled && HasPhotos)
+        {
+            DecodeCurrent();
         }
     }
 
@@ -438,6 +470,12 @@ public sealed class PhotoService : IPhotoService
             return;
         }
 
+        // 冻结期间不启动解码；Resume 会按当前状态补解一次。
+        if (_frozen)
+        {
+            return;
+        }
+
         string path = _files[_index % _files.Length];
         _ = Task.Run(async () =>
         {
@@ -482,7 +520,7 @@ public sealed class PhotoService : IPhotoService
     /// </summary>
     private void OnTick(object? sender, EventArgs e)
     {
-        if (Enabled)
+        if (Enabled && !_frozen)
         {
             Next();
         }
