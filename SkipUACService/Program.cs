@@ -3,7 +3,7 @@ using Microsoft.Extensions.Hosting;
 
 namespace SkipUACService;
 
-/// <summary>Windows 服务入口；显式声明 Main，与其他项目的入口风格保持一致。</summary>
+/// <summary>Windows 服务入口。</summary>
 internal static class Program
 {
     public static async Task Main(string[] args)

@@ -8,12 +8,9 @@ using Microsoft.Extensions.Logging;
 namespace SkipUACService;
 
 /// <summary>监听本机命名管道，在当前控制台会话中以已登录用户令牌启动灵动岛。</summary>
-internal sealed class LauncherWorker : BackgroundService
+internal sealed class LauncherWorker(ILogger<LauncherWorker> logger) : BackgroundService
 {
     private static readonly UTF8Encoding Utf8 = new(false);
-    private readonly ILogger<LauncherWorker> _logger;
-
-    public LauncherWorker(ILogger<LauncherWorker> logger) => _logger = logger;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -27,9 +24,9 @@ internal sealed class LauncherWorker : BackgroundService
 
         // 服务随机启动时主动拉起主程序；用户登录前没有活动会话，TryLaunch 会安全跳过。
         if (!InteractiveLauncher.TryLaunch(out string startupError)
-            && _logger.IsEnabled(LogLevel.Information))
+            && logger.IsEnabled(LogLevel.Information))
         {
-            _logger.LogInformation("服务启动时未拉起灵动岛：{Error}", startupError);
+            logger.LogInformation("服务启动时未拉起灵动岛：{Error}", startupError);
         }
 
         while (!stoppingToken.IsCancellationRequested)
@@ -48,9 +45,9 @@ internal sealed class LauncherWorker : BackgroundService
                 if (request == "launch")
                 {
                     response = InteractiveLauncher.TryLaunch(out string error) ? "ok" : $"error: {error}";
-                    if (response != "ok" && _logger.IsEnabled(LogLevel.Warning))
+                    if (response != "ok" && logger.IsEnabled(LogLevel.Warning))
                     {
-                        _logger.LogWarning("启动灵动岛失败：{Error}", error);
+                        logger.LogWarning("启动灵动岛失败：{Error}", error);
                     }
                 }
                 else
@@ -66,12 +63,18 @@ internal sealed class LauncherWorker : BackgroundService
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
             {
-                if (_logger.IsEnabled(LogLevel.Warning))
+                if (logger.IsEnabled(LogLevel.Warning))
                 {
-                    _logger.LogWarning(ex, "命名管道监听失败，将重试");
+                    logger.LogWarning(ex, "命名管道监听失败，将重试");
                 }
-                try { await Task.Delay(TimeSpan.FromSeconds(3), stoppingToken); }
-                catch (OperationCanceledException) { break; }
+                try
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(3), stoppingToken);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
             }
         }
     }

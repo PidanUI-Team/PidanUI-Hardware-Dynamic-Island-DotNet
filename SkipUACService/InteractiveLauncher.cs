@@ -51,14 +51,14 @@ internal static partial class InteractiveLauncher
     {
         linkedToken = null;
         int size = GetTokenInformationLength(token);
-        IntPtr buffer = Marshal.AllocHGlobal(size);
+        nint buffer = Marshal.AllocHGlobal(size);
         try
         {
             if (!NativeMethods.GetTokenInformation(token, NativeMethods.TokenLinkedToken, buffer, size, out _))
             {
                 return false;
             }
-            IntPtr handle = Marshal.ReadIntPtr(buffer);
+            nint handle = Marshal.ReadIntPtr(buffer);
             linkedToken = new SafeAccessTokenHandle(handle);
             return true;
         }
@@ -70,17 +70,17 @@ internal static partial class InteractiveLauncher
 
     private static int GetTokenInformationLength(SafeAccessTokenHandle token)
     {
-        NativeMethods.GetTokenInformation(token, NativeMethods.TokenLinkedToken, IntPtr.Zero, 0, out int size);
+        NativeMethods.GetTokenInformation(token, NativeMethods.TokenLinkedToken, nint.Zero, 0, out int size);
         return size;
     }
 
     private static unsafe bool StartProcess(SafeAccessTokenHandle token, string executable, out string error)
     {
-        IntPtr application = Marshal.StringToHGlobalUni(executable);
-        IntPtr commandLine = Marshal.StringToHGlobalUni($"\"{executable}\"");
-        IntPtr workingDirectory = Marshal.StringToHGlobalUni(
+        nint application = Marshal.StringToHGlobalUni(executable);
+        nint commandLine = Marshal.StringToHGlobalUni($"\"{executable}\"");
+        nint workingDirectory = Marshal.StringToHGlobalUni(
             Path.GetDirectoryName(executable) ?? AppContext.BaseDirectory);
-        IntPtr desktop = Marshal.StringToHGlobalUni(@"winsta0\default");
+        nint desktop = Marshal.StringToHGlobalUni(@"winsta0\default");
         NativeMethods.StartupInfo startup = new()
         {
             cb = sizeof(NativeMethods.StartupInfo),
@@ -90,8 +90,8 @@ internal static partial class InteractiveLauncher
         try
         {
             bool started = NativeMethods.CreateProcessAsUser(
-                token, (char*)application, (char*)commandLine, IntPtr.Zero, IntPtr.Zero, false,
-                NativeMethods.CreateUnicodeEnvironment, IntPtr.Zero, (char*)workingDirectory,
+                token, (char*)application, (char*)commandLine, nint.Zero, nint.Zero, false,
+                NativeMethods.CreateUnicodeEnvironment, nint.Zero, (char*)workingDirectory,
                 ref startup, out process);
             if (!started)
             {
@@ -130,7 +130,7 @@ internal static partial class InteractiveLauncher
         [UnmanagedCallConv(CallConvs = [typeof(CallConvStdcall)])]
         [return: MarshalAs(UnmanagedType.Bool)]
         internal static partial bool GetTokenInformation(
-            SafeAccessTokenHandle token, uint informationClass, IntPtr information,
+            SafeAccessTokenHandle token, uint informationClass, nint information,
             int informationLength, out int returnLength);
 
         [LibraryImport("advapi32.dll", EntryPoint = "CreateProcessAsUserW", SetLastError = true,
@@ -139,14 +139,14 @@ internal static partial class InteractiveLauncher
         [return: MarshalAs(UnmanagedType.Bool)]
         internal static partial bool CreateProcessAsUser(
             SafeAccessTokenHandle token, char* applicationName, char* commandLine,
-            IntPtr processAttributes, IntPtr threadAttributes, [MarshalAs(UnmanagedType.Bool)] bool inheritHandles,
-            uint creationFlags, IntPtr environment, char* currentDirectory,
+            nint processAttributes, nint threadAttributes, [MarshalAs(UnmanagedType.Bool)] bool inheritHandles,
+            uint creationFlags, nint environment, char* currentDirectory,
             ref StartupInfo startupInfo, out ProcessInformation processInformation);
 
         [LibraryImport("kernel32.dll", SetLastError = true)]
         [UnmanagedCallConv(CallConvs = [typeof(CallConvStdcall)])]
         [return: MarshalAs(UnmanagedType.Bool)]
-        internal static partial bool CloseHandle(IntPtr handle);
+        internal static partial bool CloseHandle(nint handle);
 
         [StructLayout(LayoutKind.Sequential)]
         internal struct StartupInfo
@@ -165,17 +165,17 @@ internal static partial class InteractiveLauncher
             public int dwFlags;
             public short wShowWindow;
             public short cbReserved2;
-            public IntPtr lpReserved2;
-            public IntPtr hStdInput;
-            public IntPtr hStdOutput;
-            public IntPtr hStdError;
+            public nint lpReserved2;
+            public nint hStdInput;
+            public nint hStdOutput;
+            public nint hStdError;
         }
 
         [StructLayout(LayoutKind.Sequential)]
         internal struct ProcessInformation
         {
-            public IntPtr hProcess;
-            public IntPtr hThread;
+            public nint hProcess;
+            public nint hThread;
             public int dwProcessId;
             public int dwThreadId;
         }
