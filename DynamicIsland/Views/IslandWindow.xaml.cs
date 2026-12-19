@@ -21,9 +21,6 @@ public partial class IslandWindow : Window
     private double _visibleHeight;
     private MenuItem? _photoRotateItem;
 
-    // 区域宽度的取整余量：右边缘按像素向上取整会多出 1~2 像素的透明硬边。
-    private const double RegionWidthInset = 2;
-
     public IslandWindow(IslandViewModel viewModel)
     {
         _viewModel = viewModel;
@@ -239,11 +236,21 @@ public partial class IslandWindow : Window
 
         try
         {
+            double fit = _viewModel.Fit;
             double dip = VisualTreeHelper.GetDpi(this).PixelsPerDip;
-            int width = Math.Max(1, (int)Math.Ceiling((Width - RegionWidthInset) * dip));
-            int height = Math.Max(1, (int)Math.Ceiling(visibleHeight * dip));
-            int radius = height / 2;
-            nint region = WindowApi.CreateRoundRectRgn(0, 0, width, height, radius, radius);
+            // 外框在窗口内垂直居中：窗口高 (StripHeight + MorphWindowPad) * fit，
+            // 外框高 visibleHeight，上下各留 (Height - visibleHeight) / 2。
+            // 区域必须对准外框而非窗口左上角，否则下缘会被裁掉；右缘留足整宽向上取整。
+            double topDip = Math.Max(0, (Height - visibleHeight) / 2);
+            int top = (int)Math.Floor(topDip * dip);
+            int bottom = (int)Math.Ceiling((topDip + visibleHeight) * dip);
+            int right = (int)Math.Ceiling(Width * dip);
+            int height = Math.Max(1, bottom - top);
+
+            // CreateRoundRectRgn 的椭圆参数是直径不是半径：外框 CornerRadius=22 缩放后
+            // 直径 = 44 = 胶囊整高，与绘制外框的圆角完全一致。
+            int ellipse = Math.Min(height, (int)Math.Round(OuterBorder.CornerRadius.TopLeft * fit * dip * 2));
+            nint region = WindowApi.CreateRoundRectRgn(0, top, right, bottom, ellipse, ellipse);
             if (region == nint.Zero)
             {
                 // 创建失败时 SetWindowRgn 会把 0 当成"取消区域"，白等一次系统调用。
