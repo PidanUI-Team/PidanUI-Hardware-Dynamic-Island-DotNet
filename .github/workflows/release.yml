@@ -108,19 +108,21 @@ jobs:
         shell: pwsh
         run: |
           $tag = "${{ steps.ver.outputs.tag }}"
-          $version = "${{ steps.ver.outputs.version }}"
           $prerelease = "${{ steps.ver.outputs.prerelease }}"
           $files = @("${{ steps.pkg.outputs.exe }}", "artifacts/installer/manifest.json")
-          $title = "PidanUI 硬件监控灵动岛 v$version"
+          $notesFile = ".github/RELEASE_NOTES.md"
+          if (-not (Test-Path $notesFile)) { throw "Release Notes 文件不存在：$notesFile" }
+          $title = $tag
           gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) {
+            # 已存在则补传资源，并同步标题与正文（Notes 文件更新后重跑也能生效）。
             gh release upload $tag @files --clobber
+            gh release edit $tag --title $title --notes-file $notesFile
           } else {
-            $extra = if ($prerelease -eq 'true') { '--prerelease' } else { '' }
-            if ($extra) {
-              gh release create $tag @files --title $title --generate-notes --prerelease
+            if ($prerelease -eq 'true') {
+              gh release create $tag @files --title $title --notes-file $notesFile --prerelease
             } else {
-              gh release create $tag @files --title $title --generate-notes
+              gh release create $tag @files --title $title --notes-file $notesFile
             }
           }
           if ($LASTEXITCODE -ne 0) { throw "发布 Release 失败" }
