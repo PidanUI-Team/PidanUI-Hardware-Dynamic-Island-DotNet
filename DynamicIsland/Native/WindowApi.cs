@@ -31,7 +31,8 @@ internal static partial class WindowApi
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static partial bool IsIconic(nint window);
 
-    [LibraryImport("user32.dll", EntryPoint = "CreateRoundRectRgn")]
+    // 区域裁剪是 GDI 函数，位于 gdi32.dll；误写成 user32.dll 会在运行时抛 EntryPointNotFoundException。
+    [LibraryImport("gdi32.dll", EntryPoint = "CreateRoundRectRgn")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvStdcall)])]
     internal static partial nint CreateRoundRectRgn(int left, int top, int right, int bottom, int width, int height);
 
