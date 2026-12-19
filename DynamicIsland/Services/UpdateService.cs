@@ -411,6 +411,18 @@ public sealed class UpdateService : IUpdateService
                 ? (null, source, "响应中没有可解析的 release")
                 : (release, source, null);
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // 用户取消（关设置窗）：向上传播，由上层显示"已取消"，不再当作源故障写日志。
+            throw;
+        }
+        catch (OperationCanceledException)
+        {
+            // 只剩下 15 秒检查超时这一条路径，给出可读原因而不是裸的取消异常文案。
+            string reason = $"超过 {AppConstants.UpdateCheckTimeoutSeconds} 秒未响应，已超时";
+            _log.Warn($"更新源 {source} 请求超时（{url}）");
+            return (null, source, $"{source}：{reason}");
+        }
         catch (Exception ex)
         {
             _log.Warn($"更新源 {source} 请求失败（{url}）：{ex.Message}");

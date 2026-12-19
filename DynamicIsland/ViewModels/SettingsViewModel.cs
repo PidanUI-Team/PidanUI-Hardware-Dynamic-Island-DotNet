@@ -352,6 +352,16 @@ public sealed partial class SettingsViewModel : ObservableObject
     private string? _downloadedInstaller;
     // 最近一次成功的检查结果：下载直接复用，不再下载前重查一遍。
     private UpdateCheckResult? _lastCheck;
+    // 检查与下载各自的取消源：关闭设置窗时一并取消，避免后台还在跑十几秒的网络请求。
+    private CancellationTokenSource? _checkCts;
+    private CancellationTokenSource? _downloadCts;
+
+    /// <summary>窗口关闭时调用：取消仍在进行的检查与下载。</summary>
+    public void CancelPendingOperations()
+    {
+        _checkCts?.Cancel();
+        _downloadCts?.Cancel();
+    }
 
     public string UpdateStatus
     {
@@ -392,9 +402,12 @@ public sealed partial class SettingsViewModel : ObservableObject
 
         IsCheckingUpdate = true;
         UpdateStatus = "正在检查更新…";
+        // 每条命令独占一个取消源；重复点击被 IsCheckingUpdate 挡住，这里只负责窗口关闭时能中断。
+        using CancellationTokenSource cts = new();
+        _checkCts = cts;
         try
         {
-            UpdateCheckResult result = await _update.CheckAsync().ConfigureAwait(true);
+            UpdateCheckResult result = await _update.CheckAsync(cts.Token).ConfigureAwait(true);
             if (result.Error is not null)
             {
                 UpdateStatus = $"检查失败：{result.Error}";
@@ -415,6 +428,12 @@ public sealed partial class SettingsViewModel : ObservableObject
                     : $"已是最新版本（{result.Release.TagName}）";
             }
         }
+        catch (OperationCanceledException)
+        {
+            // 用户关掉了设置窗：不当失败处理，也不缓存半途结果。
+            _lastCheck = null;
+            UpdateStatus = "已取消检查更新";
+        }
         catch (Exception ex)
         {
             _log.Error("检查更新失败", ex);
@@ -422,6 +441,10 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
         finally
         {
+            if (ReferenceEquals(_checkCts, cts))
+            {
+                _checkCts = null;
+            }
             IsCheckingUpdate = false;
         }
     }
@@ -444,11 +467,13 @@ public sealed partial class SettingsViewModel : ObservableObject
         // 新一轮下载开始就收回「打开安装包」入口：上一次的包可能已被本次替换或本次失败。
         _downloadedInstaller = null;
         OnPropertyChanged(nameof(HasDownloadedInstaller));
+        using CancellationTokenSource cts = new();
+        _downloadCts = cts;
         try
         {
             // 复用最近一次检查结果。下载前再查一遍有两个问题：镜像抖一下就把下载判死，
             // 且最坏要白花 4 个候选 × 15 秒；只有从未检查成功时才现查一次。
-            UpdateCheckResult check = _lastCheck ?? await _update.CheckAsync().ConfigureAwait(true);
+            UpdateCheckResult check = _lastCheck ?? await _update.CheckAsync(cts.Token).ConfigureAwait(true);
             if (check.Release is null)
             {
                 UpdateStatus = $"下载失败：{check.Error ?? "未获取到版本信息"}";
@@ -456,7 +481,8 @@ public sealed partial class SettingsViewModel : ObservableObject
             }
 
             Progress<int> progress = new(value => UpdateProgress = value);
-            UpdateDownloadResult result = await _update.DownloadAsync(check.Release, progress).ConfigureAwait(true);
+            UpdateDownloadResult result = await _update.DownloadAsync(check.Release, progress, cts.Token)
+                .ConfigureAwait(true);
             if (!result.Success)
             {
                 UpdateStatus = $"下载失败：{result.Error}";
@@ -467,6 +493,10 @@ public sealed partial class SettingsViewModel : ObservableObject
             OnPropertyChanged(nameof(HasDownloadedInstaller));
             UpdateStatus = $"已下载到：{result.InstallerPath}；{result.ChecksumNote}（请手动运行安装包完成升级）";
         }
+        catch (OperationCanceledException)
+        {
+            UpdateStatus = "已取消下载";
+        }
         catch (Exception ex)
         {
             _log.Error("下载更新包失败", ex);
@@ -474,6 +504,10 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
         finally
         {
+            if (ReferenceEquals(_downloadCts, cts))
+            {
+                _downloadCts = null;
+            }
             IsDownloadingUpdate = false;
         }
     }
