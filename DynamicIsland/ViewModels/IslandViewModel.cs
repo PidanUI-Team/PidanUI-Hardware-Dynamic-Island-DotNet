@@ -63,8 +63,10 @@ public sealed partial class IslandViewModel : ObservableObject
         selectedGpuIndex = storedGpuIndex < _deviceInfo.GpuNames.Count ? storedGpuIndex : -1;
         HasBattery = _sampling.GetBattery().Percent.HasValue;
         // 台式机（无电池）没有电池列、默认只有 5 列：自动补开音量列凑满 6 列上限。
-        // 只在配置里从未写过音量开关时生效，用户手动关掉后不会再被自动打开。
-        if (!HasBattery && _config.GetMetricSetting(MetricKind.Volume) is null)
+        // 只在配置里从未写过音量开关、且机器确实有音频输出端点时生效，用户手动关掉后不会再被自动打开。
+        if (!HasBattery
+            && _sampling.IsMetricAvailable(MetricKind.Volume)
+            && _config.GetMetricSetting(MetricKind.Volume) is null)
         {
             _config.SetMetricEnabled(MetricKind.Volume, true);
         }
@@ -74,6 +76,7 @@ public sealed partial class IslandViewModel : ObservableObject
 
         _sampling.SampleUpdated += OnSampleUpdated;
         _sampling.MonitorFaulted += OnMonitorFaulted;
+        _sampling.AvailabilityChanged += OnAvailabilityChanged;
         _theme.ThemeChanged += OnThemeChanged;
         _photo.Changed += OnPhotoChanged;
         _photo.FilesChanged += OnPhotoFilesChanged;
@@ -778,6 +781,26 @@ public sealed partial class IslandViewModel : ObservableObject
         _log.Error($"监控采集异常（{args.Source}）", args.Exception);
     }
 
+    /// <summary>
+    /// 硬件能力变化（插拔无线网卡、音频端点出现等）：重建监控列并刷新设置面板的置灰状态。
+    /// 事件来自后台采样线程，必须切回界面线程。
+    /// </summary>
+    private void OnAvailabilityChanged(object? sender, EventArgs e)
+    {
+        _ui.InvokeAsync(() =>
+        {
+            int before = Columns.Count;
+            MetricFlagsRevision++;
+            BuildColumns();
+            ApplyTheme();
+            UpdateScale();
+            if (Columns.Count != before)
+            {
+                _log.Info($"硬件能力变化，监控列 {before} → {Columns.Count} 个");
+            }
+        });
+    }
+
     private void OnThemeChanged(object? sender, EventArgs e) => ApplyTheme();
 
     private void OnPhotoChanged(object? sender, EventArgs e) => ApplyPhoto();
@@ -904,6 +927,7 @@ public sealed partial class IslandViewModel : ObservableObject
     {
         _sampling.SampleUpdated -= OnSampleUpdated;
         _sampling.MonitorFaulted -= OnMonitorFaulted;
+        _sampling.AvailabilityChanged -= OnAvailabilityChanged;
         _theme.ThemeChanged -= OnThemeChanged;
         _photo.Changed -= OnPhotoChanged;
         _photo.FilesChanged -= OnPhotoFilesChanged;
