@@ -62,6 +62,13 @@ public sealed partial class IslandViewModel : ObservableObject
         int storedGpuIndex = config.SelectedGpuIndex;
         selectedGpuIndex = storedGpuIndex < _deviceInfo.GpuNames.Count ? storedGpuIndex : -1;
         HasBattery = _sampling.GetBattery().Percent.HasValue;
+        // 台式机（无电池）没有电池列、默认只有 5 列：自动补开音量列凑满 6 列上限。
+        // 只在配置里从未写过音量开关时生效，用户手动关掉后不会再被自动打开。
+        if (!HasBattery && _config.GetMetricSetting(MetricKind.Volume) is null)
+        {
+            _config.SetMetricEnabled(MetricKind.Volume, true);
+        }
+
         _enabledMetrics = ReadUsableMetrics();
         _sampling.SetEnabledMetrics(_enabledMetrics);
 
@@ -195,12 +202,27 @@ public sealed partial class IslandViewModel : ObservableObject
             return;
         }
 
+        // 监控列上限 6 列：再开一个可显示的监控列会超限，直接忽略并说明。
+        if (enabled && IsVisibleMetric(kind) && visibleAfter >= AppConstants.MaxColumns)
+        {
+            _log.Info($"监控列上限 {AppConstants.MaxColumns} 列，已忽略开启 {kind} 操作");
+            MetricFlagsRevision++;
+            return;
+        }
+
         _config.SetMetricEnabled(kind, enabled);
         _log.Info($"监控项 {kind} 已{(enabled ? "开启" : "关闭")}");
     }
 
-    /// <summary>无电池机器上电池列不参与显示，也不计入“至少一列”的判断。</summary>
-    private bool IsVisibleMetric(MetricKind kind) => HasBattery || kind != MetricKind.Battery;
+    /// <summary>该监控项在当前硬件上是否可用：不可用时隐藏列、设置开关置灰。</summary>
+    public bool IsMetricSupported(MetricKind kind) => IsVisibleMetric(kind);
+
+    /// <summary>
+    /// 当前硬件上实际能显示的监控项：电池由 HasBattery 判定，亮度/蓝牙/Wi‑Fi 由采样服务的能力探测判定
+    /// （无对应硬件即不可显示），其余指标恒可显示。
+    /// </summary>
+    private bool IsVisibleMetric(MetricKind kind)
+        => kind == MetricKind.Battery ? HasBattery : _sampling.IsMetricAvailable(kind);
 
     /// <summary>读取配置中的监控项，必要时补开一个可显示项。</summary>
     private IReadOnlySet<MetricKind> ReadUsableMetrics()
@@ -603,11 +625,15 @@ public sealed partial class IslandViewModel : ObservableObject
     {
         Columns.Clear();
         // 等宽列 + 计入列宽的间距，保证相邻指标间隔一致。
-        double uniformWidth = AppConstants.ColumnWidth(HasBattery);
-        IEnumerable<(string Key, string Label, double Width)> columns = AppConstants.AllColumns
-            .Where(column => HasBattery || column.Key != "bat");
-        foreach ((string key, string label, _) in columns)
+        double uniformWidth = AppConstants.ColumnWidth;
+        foreach ((string key, string label, _) in AppConstants.AllColumns)
         {
+            // 列数上限 6 列，超出部分不再追加（开启前的 SetMetricEnabled 已拦截，这里兜底）。
+            if (Columns.Count >= AppConstants.MaxColumns)
+            {
+                break;
+            }
+
             MetricKind kind = key switch
             {
                 "cpu" => MetricKind.Cpu,
@@ -615,9 +641,14 @@ public sealed partial class IslandViewModel : ObservableObject
                 "gpu" => MetricKind.Gpu,
                 "disk" => MetricKind.Disk,
                 "bat" => MetricKind.Battery,
+                "net" => MetricKind.Network,
+                "vol" => MetricKind.Volume,
+                "bri" => MetricKind.Brightness,
+                "bt" => MetricKind.Bluetooth,
+                "wifi" => MetricKind.Wifi,
                 _ => MetricKind.Network,
             };
-            if (_enabledMetrics.Contains(kind))
+            if (_enabledMetrics.Contains(kind) && IsVisibleMetric(kind))
             {
                 Columns.Add(new MetricColumnViewModel(kind, label, uniformWidth));
             }
@@ -679,6 +710,26 @@ public sealed partial class IslandViewModel : ObservableObject
                     column.Update(
                         Math.Max(down, up) / AppConstants.NetworkFullScale,
                         Formatting.Network(down, up, text));
+                    break;
+                case MetricKind.Volume:
+                    double volume = _sampling.GetVolume();
+                    column.Update(volume, Formatting.Percent(volume, text));
+                    break;
+                case MetricKind.Brightness:
+                    double? brightness = _sampling.GetBrightness();
+                    column.Update(brightness ?? 0,
+                        brightness is null ? "—" : Formatting.Percent(brightness.Value, text));
+                    break;
+                case MetricKind.Bluetooth:
+                    bool? bluetoothOn = _sampling.GetBluetoothOn();
+                    // 开/关状态用伪占用渲染：开 = 100% 圆环，关 = 0% 圆环。
+                    column.Update(bluetoothOn == true ? 1 : 0,
+                        bluetoothOn is null ? "—" : (bluetoothOn.Value ? "开" : "关"));
+                    break;
+                case MetricKind.Wifi:
+                    bool? wifiOn = _sampling.GetWifiOn();
+                    column.Update(wifiOn == true ? 1 : 0,
+                        wifiOn is null ? "—" : (wifiOn.Value ? "开" : "关"));
                     break;
             }
         }
@@ -818,13 +869,13 @@ public sealed partial class IslandViewModel : ObservableObject
 
     private void UpdateScale()
     {
-        // 缩放基准固定按满列计算：轮换图裁剪与整体比例不随列数变化。
-        double referenceWidth = AppConstants.StripWidth(HasBattery);
+        // 缩放基准固定按满列 6 列计算（不再区分有无电池）：轮换图裁剪与整体比例不随列数变化。
+        double referenceWidth = AppConstants.FullStripWidth;
         _scale.Refresh(referenceWidth);
         Fit = _scale.Fit;
 
         // 实际窗口宽度随当前显示的列数增减。
-        double width = AppConstants.StripWidth(Columns.Count, HasBattery);
+        double width = AppConstants.StripWidth(Columns.Count);
         if (Math.Abs(BaseWidth - width) > 0.5)
         {
             BaseWidth = width;

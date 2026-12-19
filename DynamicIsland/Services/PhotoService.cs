@@ -6,7 +6,6 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using DynamicIsland.Models;
 using DynamicIsland.Services.Interfaces;
-using MonitorModule;
 
 namespace DynamicIsland.Services;
 
@@ -14,7 +13,6 @@ namespace DynamicIsland.Services;
 public sealed class PhotoService : IPhotoService
 {
     private readonly IConfigService _config;
-    private readonly ISamplingService _sampling;
     private readonly Dispatcher _dispatcher;
     private readonly DispatcherTimer _timer;
     // 文件夹变化防抖：一次改名/保存会连发多个事件，合并成一次同步再通知。
@@ -68,10 +66,9 @@ public sealed class PhotoService : IPhotoService
     // 定时器回调必须在构造期绑定为实例方法：字段初始化器不能引用实例方法，
     // 而旧的静态 OnTick 靠 sender 反推服务——Tick 的 sender 其实是 DispatcherTimer 本身，
     // 该判断恒为 false，导致自动轮换从未推进索引（只有手动「下一张图片」能切图）。
-    public PhotoService(IConfigService config, ISamplingService sampling, Dispatcher dispatcher)
+    public PhotoService(IConfigService config, Dispatcher dispatcher)
     {
         _config = config;
-        _sampling = sampling;
         _dispatcher = dispatcher;
         _timer = new DispatcherTimer(
             TimeSpan.FromSeconds(config.PhotoInterval), DispatcherPriority.Background, OnTick, dispatcher);
@@ -410,15 +407,13 @@ public sealed class PhotoService : IPhotoService
                 index++;
             }
 
-            // 面板比例取决于硬件满列数：无电池机器少一列，裁剪比例必须与之一致。
-            bool hasBattery = _sampling.GetBattery().Percent.HasValue;
             foreach (string file in files)
             {
                 try
                 {
                     string target = Path.Combine(PhotoDirectory, $"{index:D2}.png");
                     index++;
-                    await Task.Run(() => CropAndSave(file, target, hasBattery));
+                    await Task.Run(() => CropAndSave(file, target));
                     saved++;
                 }
                 catch
@@ -438,7 +433,7 @@ public sealed class PhotoService : IPhotoService
 
     // ==== 裁剪 ====
     // 按面板实际宽高比裁剪并等比缩放：面板贴图时既不拉伸也不被 UniformToFill 二次裁切。
-    private static void CropAndSave(string source, string target, bool hasBattery)
+    private static void CropAndSave(string source, string target)
     {
         BitmapImage bitmap = new();
         bitmap.BeginInit();
@@ -447,7 +442,7 @@ public sealed class PhotoService : IPhotoService
         bitmap.EndInit();
         bitmap.Freeze();
 
-        double ratio = AppConstants.PhotoPanelAspect(hasBattery);
+        double ratio = AppConstants.PhotoPanelAspect;
         double sourceRatio = (double)bitmap.PixelWidth / bitmap.PixelHeight;
         int cropWidth;
         int cropHeight;

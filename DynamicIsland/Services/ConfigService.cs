@@ -32,6 +32,10 @@ public sealed class ConfigService : IConfigService, IDisposable
             [MetricKind.Disk] = "disk",
             [MetricKind.Battery] = "bat",
             [MetricKind.Network] = "net",
+            [MetricKind.Volume] = "vol",
+            [MetricKind.Brightness] = "bri",
+            [MetricKind.Bluetooth] = "bt",
+            [MetricKind.Wifi] = "wifi",
         };
 
     // 原始文件存在但无法解析时置位，首次写盘前先备份原文件，避免手工维护的未知内容丢失。
@@ -187,8 +191,15 @@ public sealed class ConfigService : IConfigService, IDisposable
             return true;
         }
 
-        return ReadMetricBool(key) ?? true;
+        return ReadMetricBool(key) ?? IsDefaultMetricEnabled(kind);
     }
+
+    public bool? GetMetricSetting(MetricKind kind)
+        => MetricKeys.TryGetValue(kind, out string? key) ? ReadMetricBool(key) : null;
+
+    /// <summary>原六列默认启用；新增的音量/亮度/蓝牙/Wi-Fi 四列默认隐藏（音量在台式机由界面补开）。</summary>
+    private static bool IsDefaultMetricEnabled(MetricKind kind)
+        => kind is not (MetricKind.Volume or MetricKind.Brightness or MetricKind.Bluetooth or MetricKind.Wifi);
 
     public void SetTheme(string theme)
     {

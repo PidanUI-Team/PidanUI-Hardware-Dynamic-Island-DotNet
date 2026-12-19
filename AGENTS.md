@@ -22,7 +22,7 @@ PidanUI-Hardware-Dynamic-Island-DotNet/
 ├── .github/
 │   ├── workflows/release.yml  # 发布流水线（仅 master 触发）
 │   └── RELEASE_NOTES.md       # 当前版本 Release Notes，发布时作正文
-├── MonitorModule/             # Git 子模块，MIT，PDH/Win32 采样，零 NuGet、零界面依赖
+├── MonitorModule/             # Git 子模块，MIT，PDH/Win32/WMI/WinRT 采样，零界面依赖（含 System.Management NuGet）
 │   ├── ISamplingService.cs / SamplingService.cs
 │   ├── GpuCatalog.cs / DeviceInfoService.cs
 │   ├── Native/                # DxgiApi / PdhApi / PdhGpuProbe / SystemApi
@@ -49,7 +49,7 @@ PidanUI-Hardware-Dynamic-Island-DotNet/
 - `MonitorModule` 是 Git 子模块，指向独立仓库 `PidanUI-Team/Hardware-Monitor-Module`，有自己的历史、版本与 MIT 许可。
 - **不要在本仓库内直接修改 `MonitorModule` 内容**：改动提交到子模块自身仓库后再更新指针（`git add MonitorModule`）。直接改会导致子模块脏且无法作为指针推送。
 - 克隆用 `git clone --recurse-submodules`，补拉用 `git submodule update --init --recursive`；同步上游用 `git submodule update --remote MonitorModule`。
-- 系统 API 导入统一 `[LibraryImport]`；采样模块零 NuGet、零界面依赖，GPU 按 DXGI 物理适配器逐卡读 PDH `GPU Engine`，不依赖厂商驱动、不读温度，无有效数据返回 `null`（界面显示“—”）。
+- 系统 API 导入统一 `[LibraryImport]`；采样模块已引入 NuGet 依赖（亮度用 `System.Management` 走 WMI、蓝牙/Wi‑Fi 用 WinRT 无线电投影，故关闭裁剪/AOT）且零界面依赖，GPU 按 DXGI 物理适配器逐卡读 PDH `GPU Engine`，不依赖厂商驱动、不读温度，无有效数据返回 `null`（界面显示“—”）。
 
 ## 设计契约与不可变更约束
 

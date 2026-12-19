@@ -25,6 +25,9 @@ public interface IConfigService
 
     bool IsMetricEnabled(MetricKind kind);
 
+    /// <summary>读取配置里显式保存的监控项开关；配置没写过该项时为 null（用于区分默认值与用户显式关闭）。</summary>
+    bool? GetMetricSetting(MetricKind kind);
+
     /// <summary>
     /// 配置结构版本：来自更新版本（高于当前）时保留全部未知键、不回写版本，
     /// 使降级到旧版程序后配置仍可安全读取。

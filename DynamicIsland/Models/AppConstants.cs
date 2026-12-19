@@ -22,6 +22,9 @@ public static class AppConstants
 
     public const double PhotoFadeMs = 320;
 
+    /// <summary>监控列数上限：界面最多同时显示 6 列，新增可选列不突破该上限。</summary>
+    public const int MaxColumns = 6;
+
     /// <summary>轮换图面板相对灵动岛外框的内缩：OuterBorder.Padding(1.4) + InnerBorder.BorderThickness(0.6)。</summary>
     public const double PhotoPanelInset = 2;
 
@@ -29,12 +32,10 @@ public static class AppConstants
     public const double PhotoOutputWidth = 1200;
 
     /// <summary>
-    /// 轮换图面板的宽高比，按满列（硬件支持的全部监控列）计算，不随监控项开关变化。
-    /// 必须与 IslandWindow.xaml 中 PhotoLayer 实际占据的区域一致：
-    /// 有无电池决定满列是 5 列还是 6 列，无电池机器不能沿用含电池列的宽度。
+    /// 轮换图面板的宽高比：固定按满列 6 列计算，不随监控项开关或是否带电池变化
+    /// （已移除原本只针对台式机/无电池机器的裁剪尺寸）。必须与 IslandWindow.xaml 中 PhotoLayer 实际占据的区域一致。
     /// </summary>
-    public static double PhotoPanelAspect(bool hasBattery)
-        => (StripWidth(ActiveColumns(hasBattery).Length, hasBattery) - PhotoPanelInset * 2) / PhotoPanelHeight;
+    public static double PhotoPanelAspect => (FullStripWidth - PhotoPanelInset * 2) / PhotoPanelHeight;
 
     public static double PhotoPanelHeight => StripHeight - PhotoPanelInset * 2;
 
@@ -105,7 +106,10 @@ public static class AppConstants
     /// <summary>v0 时代已下线的键，迁移时删除；全屏遮挡改由关闭「置顶灵动岛」实现。</summary>
     public const string LegacyFullscreenHideKey = "fullscreen_hide";
 
-    /// <summary>列宽定义；电池列由硬件能力决定是否加入。</summary>
+    /// <summary>
+    /// 列宽定义：前六项为原有监控列（满列基准的来源），后四项为默认隐藏的可选列
+    /// （音量、亮度、蓝牙、Wi-Fi）。列宽统一按满列 6 列推导，新增列沿用同一列宽。
+    /// </summary>
     public static readonly (string Key, string Label, double Width)[] AllColumns =
     [
         ("cpu", "CPU", 66),
@@ -114,33 +118,29 @@ public static class AppConstants
         ("disk", "磁盘", 66),
         ("bat", "电池", 86),
         ("net", "网速", 132),
+        ("vol", "音量", 66),
+        ("bri", "亮度", 66),
+        ("bt", "蓝牙", 66),
+        ("wifi", "Wi-Fi", 66),
     ];
 
+    /// <summary>原六列满列基准的宽度总和；统一列宽由它按 6 列上限平摊得到，新增可选列不参与。</summary>
+    private const double ReferenceColumnWidthSum = 66 + 66 + 88 + 66 + 86 + 132;
+
     /// <summary>
-    /// 按满列（硬件支持的全部监控列）计算总宽。
-    /// 缩放比例与轮换图裁剪都以这个宽度为基准，不随监控项开关变化。
+    /// 每列等宽（含列间距）：按满列 6 列基准推导，不随是否带电池或新增可选列变化；
+    /// 原有无电池/台式机机器曾单独按 5 列算过，现已统一。
     /// </summary>
-    public static double StripWidth(bool hasBattery)
-        => StripWidth(ActiveColumns(hasBattery).Length, hasBattery);
+    public static double ColumnWidth => ReferenceColumnWidthSum / MaxColumns + ColumnGap;
 
     /// <summary>
     /// 按当前显示的列数计算总宽；列本身仍用等宽，因此宽度随列数线性增减。
     /// </summary>
-    public static double StripWidth(int visibleColumns, bool hasBattery)
-        => PadLeft + visibleColumns * ColumnWidth(hasBattery) + GearWidth + PadRight;
+    public static double StripWidth(int visibleColumns)
+        => PadLeft + visibleColumns * ColumnWidth + GearWidth + PadRight;
 
     /// <summary>
-    /// 每列等宽，并把列间距计入列宽，让指标之间的间隔完全一致；
-    /// 总宽与 StripWidth() 保持一致。
+    /// 满列（6 列上限）时的灵动岛宽度：缩放 Fit 与轮换图裁剪都以这个宽度为基准，不随监控项开关变化。
     /// </summary>
-    public static double ColumnWidth(bool hasBattery)
-    {
-        var columns = ActiveColumns(hasBattery);
-        return columns.Sum(c => c.Width) / columns.Length + ColumnGap;
-    }
-
-    public static (string Key, string Label, double Width)[] ActiveColumns(bool hasBattery)
-        => hasBattery
-            ? AllColumns
-            : AllColumns.Where(c => c.Key != "bat").ToArray();
+    public static double FullStripWidth => StripWidth(MaxColumns);
 }

@@ -22,6 +22,10 @@ public sealed partial class SettingsViewModel : ObservableObject
             [MetricKind.Disk] = "磁盘占用",
             [MetricKind.Battery] = "电池状态",
             [MetricKind.Network] = "实时网速",
+            [MetricKind.Volume] = "音量",
+            [MetricKind.Brightness] = "屏幕亮度",
+            [MetricKind.Bluetooth] = "蓝牙",
+            [MetricKind.Wifi] = "Wi-Fi",
         };
 
     private readonly IslandViewModel _island;
@@ -46,8 +50,8 @@ public sealed partial class SettingsViewModel : ObservableObject
                 pair.Value,
                 () => _island.IsMetricEnabled(pair.Key),
                 enabled => _island.SetMetricEnabled(pair.Key, enabled),
-                // 台式机没有电池：电池列开关置灰，避免用户反复切换一个硬件上不存在的监控项。
-                () => pair.Key != MetricKind.Battery || _island.HasBattery))
+                // 不可用的监控项（台式机无电池、无亮度控制、无蓝牙/无线网卡）开关置灰。
+                () => _island.IsMetricSupported(pair.Key)))
             .ToArray();
     }
 
