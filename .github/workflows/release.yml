@@ -70,6 +70,38 @@ jobs:
           "path=$compiler" >> $env:GITHUB_OUTPUT
           Write-Host "编译器：$compiler"
 
+      # ==== 简体中文语言文件 ====
+      # 安装脚本第 46 行以 compiler:Languages\ChineseSimplified.isl 引用，该路径解析到 ISCC.exe
+      # 同级的 Languages 目录。本机 Inno Setup 7 装过翻译所以能编译；CI 上的 Inno Setup 6
+      # （runner 预装或 choco 安装）都不附带该文件，编译会在 [Languages] 处中止。
+      - name: 部署简体中文语言文件
+        shell: pwsh
+        run: |
+          $compiler = "${{ steps.iscc.outputs.path }}"
+          $langDir = Join-Path (Split-Path $compiler -Parent) "Languages"
+          New-Item -ItemType Directory -Force -Path $langDir | Out-Null
+          $target = Join-Path $langDir "ChineseSimplified.isl"
+          if (Test-Path $target) {
+            Write-Host "编译器已自带简体中文语言文件：$target"
+          } else {
+            $urls = @(
+              'https://raw.githubusercontent.com/kira-96/Inno-Setup-Chinese-Simplified-Translation/master/ChineseSimplified.isl',
+              'https://raw.githubusercontent.com/kira-96/Inno-Setup-Chinese-Simplified-Translation/v6.0.3/ChineseSimplified.isl'
+            )
+            foreach ($url in $urls) {
+              try {
+                Invoke-WebRequest -Uri $url -OutFile $target -ErrorAction Stop
+                # 下载失败时 raw 端点可能返回小体积错误页，按体积过滤后再尝试下一个源。
+                if ((Get-Item $target).Length -gt 10000) { break }
+                Remove-Item $target -Force -ErrorAction SilentlyContinue
+              } catch {
+                Write-Warning "下载失败：$url"
+              }
+            }
+            if (-not (Test-Path $target)) { throw "未能部署 ChineseSimplified.isl 到 $langDir" }
+            Write-Host "已部署简体中文语言文件：$target （$((Get-Item $target).Length) 字节）"
+          }
+
       - name: 编译安装包
         shell: pwsh
         run: |
