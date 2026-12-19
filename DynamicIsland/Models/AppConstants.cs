@@ -82,6 +82,12 @@ public static class AppConstants
     /// 实测 2.78 MB 安装包在备用镜像上需要约 19 秒，必须给足预算，否则传输被中途掐断。
     /// </summary>
     public const int UpdateDownloadTimeoutSeconds = 180;
+    /// <summary>
+    /// 单个下载候选的「无数据」容忍时长：连不上或长时间收不到字节即判定该源卡死并换源。
+    /// 镜像域名能解析、连接却被黑洞时，靠这个把换源等待从 180 秒压到 20 秒；
+    /// 只要数据还在流动就会不断续期，慢而可用的镜像不会被误杀。
+    /// </summary>
+    public const int UpdateDownloadStallTimeoutSeconds = 20;
 
     public const string FeedbackUrl = "https://eggyui.mysxl.cn";
     public const string FeedbackIssueUrl = "https://github.com/PidanUI-Team/PidanUI-Hardware-Dynamic-Island-DotNet/issues/new";

@@ -253,7 +253,8 @@ public sealed class UpdateService : IUpdateService
             } // 此处关闭写句柄，随后才能安全地移动/覆盖文件。
 
             // GitHub 的 assets 带 digest（sha256:xxx），AtomGit 文档无此字段。
-            // 有校验值则比对，没有则只记录实际值供人工核对，不阻断下载。
+            // 有校验值则必须比对：镜像投毒或传输损坏会在这里暴露，此时绝不能把包交给用户执行，
+            // 直接删掉半成品并抛错，由上层换下一个候选源重试。
             bool verified = false;
             string note;
             if (!string.IsNullOrWhiteSpace(installer.Digest)
@@ -264,6 +265,11 @@ public sealed class UpdateService : IUpdateService
                 note = verified
                     ? $"SHA256 校验通过（{ShortHash(sha)}…）"
                     : $"SHA256 校验失败：期望 {expected}，实际 {sha}";
+                if (!verified)
+                {
+                    // 删掉 staging 后抛出，catch 里的 TryDeletePartial 会兜底；正式路径始终不被写入。
+                    throw new InvalidDataException(note);
+                }
             }
             else
             {
