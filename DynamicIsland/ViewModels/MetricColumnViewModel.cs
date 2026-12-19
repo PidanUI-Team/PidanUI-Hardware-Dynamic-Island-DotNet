@@ -1,3 +1,4 @@
+using System.Windows;
 using System.Windows.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using DynamicIsland.Models;
@@ -10,7 +11,22 @@ public sealed partial class MetricColumnViewModel(MetricKind kind, string label,
 {
     public MetricKind Kind { get; } = kind;
     public string Label { get; } = label;
+
+    /// <summary>该列实际占据的宽度（参考列宽 + 列间距，各列并不相同）。</summary>
     public double Width { get; } = width;
+
+    /// <summary>圆环直径：与 AppConstants 同源，XAML 绑定取值，避免两处数字漂移。</summary>
+    public double RingSize => AppConstants.ColumnRingSize;
+
+    /// <summary>圆环与数值文本之间的间距。</summary>
+    public Thickness RingMargin => new(0, 0, AppConstants.ColumnRingGap, 0);
+
+    /// <summary>
+    /// 数值文本可用宽度：列宽扣除圆环与右侧间距。超出时由 XAML 的 Viewbox 等比缩小，
+    /// 长读数（典型为网速 ↓xxM ↑xxM）不会溢出压到相邻列。
+    /// </summary>
+    public double ValueMaxWidth =>
+        Math.Max(0, Width - AppConstants.ColumnRingSize - AppConstants.ColumnRingGap);
 
     [ObservableProperty] private double ratio;
     [ObservableProperty] private string valueText = "—";

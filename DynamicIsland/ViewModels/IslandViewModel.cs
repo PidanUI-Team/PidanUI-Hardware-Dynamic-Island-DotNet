@@ -128,7 +128,12 @@ public sealed partial class IslandViewModel : ObservableObject
     /// <summary>轮换图模式锁定深色，此时不允许切换主题。</summary>
     public bool CanChangeTheme => !PhotoOn;
 
-    partial void OnPhotoOnChanged(bool value) => OnPropertyChanged(nameof(CanChangeTheme));
+    partial void OnPhotoOnChanged(bool value)
+    {
+        OnPropertyChanged(nameof(CanChangeTheme));
+        // 背景图开启时窗口宽度锁定为满列宽，开关背景会改变窗口宽度。
+        UpdateWidth();
+    }
 
     /// <summary>是否定时切换图片；关闭后仍保留当前图片并支持手动切换。</summary>
     public bool PhotoAutoRotation => _config.PhotoAutoRotation;
@@ -624,9 +629,8 @@ public sealed partial class IslandViewModel : ObservableObject
     private void BuildColumns()
     {
         Columns.Clear();
-        // 等宽列 + 计入列宽的间距，保证相邻指标间隔一致。
-        double uniformWidth = AppConstants.ColumnWidth;
-        foreach ((string key, string label, _) in AppConstants.AllColumns)
+        // 列宽用各列的参考宽度（网速列更宽），宽度已含列间距。
+        foreach ((string key, string label, double referenceWidth) in AppConstants.AllColumns)
         {
             // 列数上限 6 列，超出部分不再追加（开启前的 SetMetricEnabled 已拦截，这里兜底）。
             if (Columns.Count >= AppConstants.MaxColumns)
@@ -650,7 +654,7 @@ public sealed partial class IslandViewModel : ObservableObject
             };
             if (_enabledMetrics.Contains(kind) && IsVisibleMetric(kind))
             {
-                Columns.Add(new MetricColumnViewModel(kind, label, uniformWidth));
+                Columns.Add(new MetricColumnViewModel(kind, label, AppConstants.ColumnSpan(referenceWidth)));
             }
         }
     }
@@ -874,8 +878,18 @@ public sealed partial class IslandViewModel : ObservableObject
         _scale.Refresh(referenceWidth);
         Fit = _scale.Fit;
 
-        // 实际窗口宽度随当前显示的列数增减。
-        double width = AppConstants.StripWidth(Columns.Count);
+        UpdateWidth();
+    }
+
+    /// <summary>
+    /// 按当前状态计算灵动岛宽度：平时随可见列数增减；显示图片背景时锁定为满列宽，
+    /// 与唯一的那一个裁剪尺寸（PhotoPanelWidth × PhotoPanelHeight）保持等比，避免贴图被二次裁切。
+    /// </summary>
+    private void UpdateWidth()
+    {
+        // 各列宽度并不相同，按可见列的实际宽度合计（含列间距）算窗口宽度。
+        double contentWidth = AppConstants.StripWidth(Columns.Sum(column => column.Width));
+        double width = PhotoOn ? Math.Max(contentWidth, AppConstants.FullStripWidth) : contentWidth;
         if (Math.Abs(BaseWidth - width) > 0.5)
         {
             BaseWidth = width;

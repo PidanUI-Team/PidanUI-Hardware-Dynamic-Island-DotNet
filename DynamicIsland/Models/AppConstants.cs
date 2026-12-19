@@ -25,6 +25,12 @@ public static class AppConstants
     /// <summary>监控列数上限：界面最多同时显示 6 列，新增可选列不突破该上限。</summary>
     public const int MaxColumns = 6;
 
+    /// <summary>列内圆环直径；列宽扣除它与右侧间距后即为数值文本可用宽度。</summary>
+    public const double ColumnRingSize = 19;
+
+    /// <summary>圆环与数值文本之间的间距。</summary>
+    public const double ColumnRingGap = 5;
+
     /// <summary>轮换图面板相对灵动岛外框的内缩：OuterBorder.Padding(1.4) + InnerBorder.BorderThickness(0.6)。</summary>
     public const double PhotoPanelInset = 2;
 
@@ -35,7 +41,13 @@ public static class AppConstants
     /// 轮换图面板的宽高比：固定按满列 6 列计算，不随监控项开关或是否带电池变化
     /// （已移除原本只针对台式机/无电池机器的裁剪尺寸）。必须与 IslandWindow.xaml 中 PhotoLayer 实际占据的区域一致。
     /// </summary>
-    public static double PhotoPanelAspect => (FullStripWidth - PhotoPanelInset * 2) / PhotoPanelHeight;
+    public static double PhotoPanelAspect => PhotoPanelWidth / PhotoPanelHeight;
+
+    /// <summary>
+    /// 轮换图面板的实际宽度：满列宽减去 OuterBorder.Padding 与 InnerBorder.BorderThickness 的内缩。
+    /// 只保留这一个裁剪尺寸；为保证贴图区域与之等比，开启图片背景时灵动岛宽度锁定为满列宽。
+    /// </summary>
+    public static double PhotoPanelWidth => FullStripWidth - PhotoPanelInset * 2;
 
     public static double PhotoPanelHeight => StripHeight - PhotoPanelInset * 2;
 
@@ -107,8 +119,9 @@ public static class AppConstants
     public const string LegacyFullscreenHideKey = "fullscreen_hide";
 
     /// <summary>
-    /// 列宽定义：前六项为原有监控列（满列基准的来源），后四项为默认隐藏的可选列
-    /// （音量、亮度、蓝牙、Wi-Fi）。列宽统一按满列 6 列推导，新增列沿用同一列宽。
+    /// 列定义：前六项为原有监控列（满列基准的来源），后四项为默认隐藏的可选列
+    /// （音量、亮度、蓝牙、Wi-Fi）。Width 是该列的参考宽度，实际渲染宽度为 Width + ColumnGap，
+    /// 各列并不等宽（网速要同时放下下行与上行两个读数）。
     /// </summary>
     public static readonly (string Key, string Label, double Width)[] AllColumns =
     [
@@ -124,23 +137,26 @@ public static class AppConstants
         ("wifi", "Wi-Fi", 66),
     ];
 
-    /// <summary>原六列满列基准的宽度总和；统一列宽由它按 6 列上限平摊得到，新增可选列不参与。</summary>
-    private const double ReferenceColumnWidthSum = 66 + 66 + 88 + 66 + 86 + 132;
+    /// <summary>
+    /// 原六列满列基准的宽度总和：以 AllColumns 前 MaxColumns 项为唯一来源推导，
+    /// 不再手抄一份数字，避免调整列宽时两处漂移。新增可选列不参与。
+    /// </summary>
+    private static readonly double ReferenceColumnWidthSum =
+        AllColumns.Take(MaxColumns).Sum(column => column.Width);
 
     /// <summary>
-    /// 每列等宽（含列间距）：按满列 6 列基准推导，不随是否带电池或新增可选列变化；
-    /// 原有无电池/台式机机器曾单独按 5 列算过，现已统一。
+    /// 某列实际占据的宽度：参考列宽 + 列间距。各列参考宽度并不相同（网速列更宽），
+    /// 列与列之间不再另设间隙，间距由宽度本身承担。
     /// </summary>
-    public static double ColumnWidth => ReferenceColumnWidthSum / MaxColumns + ColumnGap;
+    public static double ColumnSpan(double referenceWidth) => referenceWidth + ColumnGap;
 
-    /// <summary>
-    /// 按当前显示的列数计算总宽；列本身仍用等宽，因此宽度随列数线性增减。
-    /// </summary>
-    public static double StripWidth(int visibleColumns)
-        => PadLeft + visibleColumns * ColumnWidth + GearWidth + PadRight;
+    /// <summary>按可见列的实际宽度合计（已含列间距）计算灵动岛总宽。</summary>
+    public static double StripWidth(double columnsSpan)
+        => PadLeft + columnsSpan + GearWidth + PadRight;
 
     /// <summary>
     /// 满列（6 列上限）时的灵动岛宽度：缩放 Fit 与轮换图裁剪都以这个宽度为基准，不随监控项开关变化。
+    /// 由前六项参考列宽加列间距推导（698），与实际渲染的列宽合计一致。
     /// </summary>
-    public static double FullStripWidth => StripWidth(MaxColumns);
+    public static double FullStripWidth => StripWidth(ReferenceColumnWidthSum + MaxColumns * ColumnGap);
 }
