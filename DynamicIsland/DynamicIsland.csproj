@@ -4,6 +4,9 @@
     <OutputType>WinExe</OutputType>
     <!-- 与 MonitorModule 保持一致：其蓝牙/Wi-Fi 采样用到 Win10 19041 的 WinRT 投影。 -->
     <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <!-- 最低系统要求显式写死为 Windows 10 2004（19041），与 app.manifest 的 supportedOS 声明一致。
+         不从 TFM 隐式推：一旦有人为了试新 API 抬高 TargetPlatformVersion，下限会被静默抬走。 -->
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
     <LangVersion>14.0</LangVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>

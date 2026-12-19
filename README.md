@@ -17,6 +17,8 @@
 
 目标机需安装 **.NET 10 Desktop Runtime**（框架依赖发布）。
 
+**最低系统要求为 Windows 10 2004（内部版本 19041）**，仅支持 64 位。这个下限不是随手写的：蓝牙 / Wi-Fi 采样走 WinRT 投影、GPU 采样走 DXGI，两者都需要 19041 及以上的系统 API，因此两个工程的目标框架都是 `net10.0-windows10.0.19041.0`，并显式固定 `SupportedOSPlatformVersion` 为 `10.0.19041.0`、在 `app.manifest` 中声明同一档 `supportedOS`。低于该版本的系统会在启动时被运行时直接拒绝（不会进到主窗口），手动复制到旧系统上运行不属于支持范围。
+
 ```bash
 dotnet build PidanUI-Hardware-Dynamic-Island-DotNet.slnx -c Release
 dotnet build MonitorModule/MonitorModule.csproj -c Release
