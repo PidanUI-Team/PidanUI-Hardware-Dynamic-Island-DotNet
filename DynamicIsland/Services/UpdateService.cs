@@ -36,8 +36,10 @@ public sealed class UpdateService : IUpdateService
 
     public async Task<UpdateCheckResult> CheckAsync(CancellationToken cancellationToken = default)
     {
+        // GitHub 主源同样走代理：v4 → v6 → 原始直链，任一命中即停；全部失败再回退 AtomGit。
         (ReleaseInfo? release, UpdateSource source, string? error) =
-            await FetchLatestAsync(AppConstants.GitHubLatestReleaseUrl, UpdateSource.GitHub, cancellationToken);
+            await FetchFirstSuccessAsync(
+                BuildUrlCandidates(AppConstants.GitHubLatestReleaseUrl), UpdateSource.GitHub, cancellationToken);
 
         // 主源失败不直接判失败：GitHub 超时/限流时 AtomGit 镜像通常仍可用。
         if (release is null)
@@ -75,62 +77,115 @@ public sealed class UpdateService : IUpdateService
             return new UpdateDownloadResult(false, null, string.Empty, false, "发布中没有找到安装包附件（exe/msi）");
         }
 
-        try
+        // 下载候选按优先级排列：GitHub 源先走 v4 镜像，再 v6 镜像，最后回退原始直链；
+        // 非 GitHub 源（AtomGit）本就是国内可达节点，只有一个原始链接。
+        // 逐个尝试，前一个失败才换下一个，避免镜像抖动时直接放弃更新。
+        IReadOnlyList<string> candidates = BuildUrlCandidates(installer.DownloadUrl);
+        Exception? lastError = null;
+        foreach (string url in candidates)
         {
-            Directory.CreateDirectory(DownloadDirectory);
-            // 只取文件名，忽略 release 附件的目录部分，避免拼出下载目录之外的路径。
-            string target = Path.Combine(DownloadDirectory, Path.GetFileName(installer.Name));
-            using HttpResponseMessage response = await Http.GetAsync(
-                installer.DownloadUrl, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-            response.EnsureSuccessStatusCode();
-
-            long? total = response.Content.Headers.ContentLength;
-            await using Stream remote = await response.Content.ReadAsStreamAsync(cancellationToken);
-            await using FileStream file = new(target, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true);
-
-            byte[] buffer = new byte[81920];
-            long written = 0;
-            int read;
-            while ((read = await remote.ReadAsync(buffer, cancellationToken)) > 0)
+            try
             {
-                await file.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
-                written += read;
-                if (total is > 0)
-                {
-                    progress?.Report((int)(written * 100 / total.Value));
-                }
+                return await DownloadFromAsync(url, installer, progress, cancellationToken);
             }
-
-            await file.FlushAsync(cancellationToken);
-            string sha = await ComputeSha256Async(target, cancellationToken);
-
-            // GitHub 的 assets 带 digest（sha256:xxx），AtomGit 文档无此字段。
-            // 有校验值则比对，没有则只记录实际值供人工核对，不阻断下载。
-            bool verified = false;
-            string note;
-            if (!string.IsNullOrWhiteSpace(installer.Digest)
-                && installer.Digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase))
+            catch (Exception ex)
             {
-                string expected = installer.Digest["sha256:".Length..].Trim();
-                verified = string.Equals(expected, sha, StringComparison.OrdinalIgnoreCase);
-                note = verified
-                    ? $"SHA256 校验通过（{ShortHash(sha)}…）"
-                    : $"SHA256 校验失败：期望 {expected}，实际 {sha}";
+                lastError = ex;
+                _log.Warn($"下载源 {url} 失败：{ex.Message}；尝试下一个候选");
             }
-            else
-            {
-                note = $"源未提供校验值，实际 SHA256：{sha}";
-            }
-
-            progress?.Report(100);
-            _log.Info($"更新包下载完成：{target}；{note}");
-            return new UpdateDownloadResult(true, target, note, verified, null);
         }
-        catch (Exception ex)
+
+        _log.Error("下载更新包失败：所有候选源均不可用", lastError);
+        return new UpdateDownloadResult(false, null, string.Empty, false, lastError?.Message ?? "所有下载源均失败");
+    }
+
+    /// <summary>
+    /// 从原始链接（检查 API 或下载直链）构造带优先级的候选：GitHub 链接先走 v4 镜像，再 v6 镜像，
+    /// 最后回退原始直链；AtomGit 等非 GitHub 链接保持原样。检查与下载共用同一套优先级。
+    /// </summary>
+    private static IReadOnlyList<string> BuildUrlCandidates(string originalUrl)
+        => IsGitHubUrl(originalUrl)
+            ? [AppConstants.GitHubProxyPrefixV4 + originalUrl, AppConstants.GitHubProxyPrefixV6 + originalUrl, originalUrl]
+            : [originalUrl];
+
+    /// <summary>判断链接是否指向 GitHub（检查用的 api.github.com，或下载用的 github.com / releases CDN）。</summary>
+    private static bool IsGitHubUrl(string url)
+        => Uri.TryCreate(url, UriKind.Absolute, out Uri? uri)
+           && (uri.Host.Equals("api.github.com", StringComparison.OrdinalIgnoreCase)
+               || uri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase)
+               || uri.Host.Equals("objects.githubusercontent.com", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>按候选顺序请求检查接口，第一个拿到可解析 release 的即返回，全失败才回退下一源。</summary>
+    private async Task<(ReleaseInfo? Release, UpdateSource Source, string? Error)> FetchFirstSuccessAsync(
+        IReadOnlyList<string> urls, UpdateSource source, CancellationToken cancellationToken)
+    {
+        string? lastError = null;
+        foreach (string url in urls)
         {
-            _log.Error("下载更新包失败", ex);
-            return new UpdateDownloadResult(false, null, string.Empty, false, ex.Message);
+            (ReleaseInfo? release, _, string? error) = await FetchLatestAsync(url, source, cancellationToken);
+            if (release is not null)
+            {
+                return (release, source, null);
+            }
+            lastError = error;
         }
+        return (null, source, lastError);
+    }
+
+    private async Task<UpdateDownloadResult> DownloadFromAsync(
+        string url,
+        ReleaseAsset installer,
+        IProgress<int>? progress,
+        CancellationToken cancellationToken)
+    {
+        Directory.CreateDirectory(DownloadDirectory);
+        // 只取文件名，忽略 release 附件的目录部分，避免拼出下载目录之外的路径。
+        string target = Path.Combine(DownloadDirectory, Path.GetFileName(installer.Name));
+        using HttpResponseMessage response = await Http.GetAsync(
+            url, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        response.EnsureSuccessStatusCode();
+
+        long? total = response.Content.Headers.ContentLength;
+        await using Stream remote = await response.Content.ReadAsStreamAsync(cancellationToken);
+        await using FileStream file = new(target, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true);
+
+        byte[] buffer = new byte[81920];
+        long written = 0;
+        int read;
+        while ((read = await remote.ReadAsync(buffer, cancellationToken)) > 0)
+        {
+            await file.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
+            written += read;
+            if (total is > 0)
+            {
+                progress?.Report((int)(written * 100 / total.Value));
+            }
+        }
+
+        await file.FlushAsync(cancellationToken);
+        string sha = await ComputeSha256Async(target, cancellationToken);
+
+        // GitHub 的 assets 带 digest（sha256:xxx），AtomGit 文档无此字段。
+        // 有校验值则比对，没有则只记录实际值供人工核对，不阻断下载。
+        bool verified = false;
+        string note;
+        if (!string.IsNullOrWhiteSpace(installer.Digest)
+            && installer.Digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase))
+        {
+            string expected = installer.Digest["sha256:".Length..].Trim();
+            verified = string.Equals(expected, sha, StringComparison.OrdinalIgnoreCase);
+            note = verified
+                ? $"SHA256 校验通过（{ShortHash(sha)}…）"
+                : $"SHA256 校验失败：期望 {expected}，实际 {sha}";
+        }
+        else
+        {
+            note = $"源未提供校验值，实际 SHA256：{sha}";
+        }
+
+        progress?.Report(100);
+        _log.Info($"更新包下载完成：{target}；源={url}；{note}");
+        return new UpdateDownloadResult(true, target, note, verified, null);
     }
 
     private async Task<(ReleaseInfo? Release, UpdateSource Source, string? Error)> FetchLatestAsync(
@@ -149,7 +204,7 @@ public sealed class UpdateService : IUpdateService
         }
         catch (Exception ex)
         {
-            _log.Warn($"更新源 {source} 请求失败：{ex.Message}");
+            _log.Warn($"更新源 {source} 请求失败（{url}）：{ex.Message}");
             return (null, source, $"{source}：{ex.Message}");
         }
     }

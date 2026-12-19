@@ -57,6 +57,10 @@ public static class AppConstants
         "https://api.github.com/repos/PidanUI-Team/PidanUI-Hardware-Dynamic-Island-DotNet/releases/latest";
     public const string AtomGitLatestReleaseUrl =
         "https://api.atomgit.com/api/v5/repos/PidanUI-Team/PidanUI-Hardware-Dynamic-Island-DotNet/releases/latest?type=latest";
+    /// <summary>GitHub 下载镜像前缀：GitHub 源下载时拼在原始直链前，用于国内网络加速；非 GitHub 源不加。</summary>
+    public const string GitHubProxyPrefixV4 = "https://v4.gh-proxy.org/";
+    /// <summary>v4 镜像不可用时的备用镜像前缀。</summary>
+    public const string GitHubProxyPrefixV6 = "https://v6.gh-proxy.org/";
     public const string UpdateUserAgent = "PidanUI-DynamicIsland-UpdateChecker";
     public const int UpdateTimeoutSeconds = 15;
 
