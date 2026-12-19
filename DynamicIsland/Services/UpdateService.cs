@@ -1,7 +1,10 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.IO;
+using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text.Json;
 using DynamicIsland.Models;
@@ -18,6 +21,14 @@ public sealed class UpdateService : IUpdateService
 {
     // 静态单例复用连接，避免每次检查都新建 HttpClient 造成 socket 耗尽。
     private static readonly HttpClient Http = CreateClient();
+
+    // 域名可达性缓存：解析失败的 host 在窗口期内直接跳过，避免每次检查都抛一次
+    // "不知道这样的主机"（HttpRequestException）——这是调试器输出窗口里反复出现的那类异常。
+    private static readonly ConcurrentDictionary<string, DateTimeOffset> DnsFailures = new();
+    private static readonly TimeSpan DnsFailureTtl = TimeSpan.FromMinutes(10);
+
+    // 上次成功的检查链接：优先复用命中的源，减少 successive 检查对失败镜像的重复尝试。
+    private static string? _lastGoodCheckUrl;
     private readonly ILogService _log;
 
     public UpdateService(ILogService log) => _log = log;
@@ -39,9 +50,11 @@ public sealed class UpdateService : IUpdateService
     public async Task<UpdateCheckResult> CheckAsync(CancellationToken cancellationToken = default)
     {
         // GitHub 主源同样走代理：v4 → v6 → 原始直链，任一命中即停；全部失败再回退 AtomGit。
+        // 上次成功的源提到队首，且先按 DNS 可达性过滤，避免对本机解析不了的镜像（如 v6）
+        // 发起注定失败的 HTTP 请求——那正是调试器里 HttpRequestException / TaskCanceledException 的来源。
+        IReadOnlyList<string> candidates = PreferLastGood(BuildUrlCandidates(AppConstants.GitHubLatestReleaseUrl));
         (ReleaseInfo? release, UpdateSource source, string? error) =
-            await FetchFirstSuccessAsync(
-                BuildUrlCandidates(AppConstants.GitHubLatestReleaseUrl), UpdateSource.GitHub, cancellationToken);
+            await FetchFirstSuccessAsync(candidates, UpdateSource.GitHub, cancellationToken);
 
         // 主源失败不直接判失败：GitHub 超时/限流时 AtomGit 镜像通常仍可用。
         if (release is null)
@@ -122,6 +135,56 @@ public sealed class UpdateService : IUpdateService
                || uri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase)
                || uri.Host.Equals("objects.githubusercontent.com", StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>把上次成功的链接提到候选队首，命中后可直接复用，减少重复踩失败镜像。</summary>
+    private static IReadOnlyList<string> PreferLastGood(IReadOnlyList<string> candidates)
+    {
+        string? good = _lastGoodCheckUrl;
+        if (good is null || !candidates.Contains(good, StringComparer.Ordinal))
+        {
+            return candidates;
+        }
+        List<string> reordered = [good];
+        reordered.AddRange(candidates.Where(u => !string.Equals(u, good, StringComparison.Ordinal)));
+        return reordered;
+    }
+
+    /// <summary>
+    /// 解析 host 并缓存失败结果：解析不了的域名在 TTL 内直接判不可达，不再发 HTTP 请求。
+    /// 这样调试器不会为 v6 这类本机无法解析的镜像反复抛 HttpRequestException；成功一次即清除缓存。
+    /// 用异步 DNS 查询并在线程池执行，避免在 UI 线程上阻塞。
+    /// </summary>
+    private static async Task<bool> IsHostReachableAsync(string url, CancellationToken cancellationToken)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out Uri? uri))
+        {
+            return false;
+        }
+        string host = uri.Host;
+        // 已是 IP 地址，无需解析。
+        if (IPAddress.TryParse(host, out _))
+        {
+            return true;
+        }
+        if (DnsFailures.TryGetValue(host, out DateTimeOffset failedAt))
+        {
+            if (DateTimeOffset.UtcNow - failedAt < DnsFailureTtl)
+            {
+                return false;
+            }
+            DnsFailures.TryRemove(host, out _);
+        }
+        try
+        {
+            _ = await Dns.GetHostAddressesAsync(host, cancellationToken).ConfigureAwait(false);
+            return true;
+        }
+        catch (SocketException)
+        {
+            DnsFailures[host] = DateTimeOffset.UtcNow;
+            return false;
+        }
+    }
+
     /// <summary>按候选顺序请求检查接口，第一个拿到可解析 release 的即返回，全失败才回退下一源。</summary>
     private async Task<(ReleaseInfo? Release, UpdateSource Source, string? Error)> FetchFirstSuccessAsync(
         IReadOnlyList<string> urls, UpdateSource source, CancellationToken cancellationToken)
@@ -132,6 +195,7 @@ public sealed class UpdateService : IUpdateService
             (ReleaseInfo? release, _, string? error) = await FetchLatestAsync(url, source, cancellationToken);
             if (release is not null)
             {
+                Volatile.Write(ref _lastGoodCheckUrl, url);
                 return (release, source, null);
             }
             lastError = error;
@@ -241,6 +305,15 @@ public sealed class UpdateService : IUpdateService
     {
         try
         {
+            // 域名解析不通就直接跳过，避免 GetAsync 抛 HttpRequestException（"不知道这样的主机"）
+            // 和随之而来的长超时；失败结果缓存起来，短时间内不再重复解析。
+            if (!await IsHostReachableAsync(url, cancellationToken).ConfigureAwait(false))
+            {
+                string reason = $"域名无法解析：{url}";
+                _log.Warn($"更新源 {source} 跳过（{reason}）");
+                return (null, source, $"{source}：{reason}");
+            }
+
             // 检查只取元数据，15 秒足够；超时即视为该候选不可用，快速切下一个。
             using CancellationTokenSource checkTimeout = new(TimeSpan.FromSeconds(AppConstants.UpdateCheckTimeoutSeconds));
             using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(
