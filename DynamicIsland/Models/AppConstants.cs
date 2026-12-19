@@ -1,3 +1,5 @@
+using System.Reflection;
+
 namespace DynamicIsland.Models;
 
 // ==== 尺寸与交互常量 ====
@@ -39,8 +41,24 @@ public static class AppConstants
     public const int DefaultPhotoInterval = 25;
     public const double NetworkFullScale = 10 * 1024 * 1024;
 
-    /// <summary>面向用户展示的程序版本，与 AssemblyInfo 中的二进制版本分开维护。</summary>
-    public const string ProgramVersion = "1.1.5";
+    /// <summary>
+    /// 面向用户展示的程序版本，直接取自 AssemblyInfo 的 AssemblyInformationalVersion，
+    /// 与二进制版本同源，不再单独维护字符串。读取失败时回退为占位值。
+    /// </summary>
+    public static string ProgramVersion =>
+        Assembly.GetExecutingAssembly()
+            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+        ?? "unknown";
+
+    // ==== 在线更新源 ====
+    // 更新源按应用内常量维护：主源 GitHub，失败自动回退 AtomGit（gitcode）镜像。
+    // 两个源都取 latest（单个对象），响应字段在 UpdateService 内归一。
+    public const string GitHubLatestReleaseUrl =
+        "https://api.github.com/repos/PidanUI-Team/PidanUI-Hardware-Dynamic-Island-DotNet/releases/latest";
+    public const string AtomGitLatestReleaseUrl =
+        "https://api.atomgit.com/api/v5/repos/PidanUI-Team/PidanUI-Hardware-Dynamic-Island-DotNet/releases/latest?type=latest";
+    public const string UpdateUserAgent = "PidanUI-DynamicIsland-UpdateChecker";
+    public const int UpdateTimeoutSeconds = 15;
 
     public const string FeedbackUrl = "https://eggyui.mysxl.cn";
     public const string FeedbackIssueUrl = "https://github.com/PidanUI-Team/PidanUI-Hardware-Dynamic-Island-DotNet/issues/new";
@@ -66,6 +84,16 @@ public static class AppConstants
 
     public const string ConfigFile = "config.json";
     public const string PhotoFolder = "carousel";
+
+    // ==== 配置结构版本与回滚 ====
+    /// <summary>
+    /// config.json 的结构版本。低于此值按版本顺序迁移；高于此值（来自更新版本）时
+    /// 保留未知键、不回写版本号，确保降级后旧版仍能安全读取。
+    /// </summary>
+    public const int ConfigSchemaVersion = 1;
+    public const string ConfigVersionKey = "config_version";
+    /// <summary>v0 时代已下线的键，迁移时删除；全屏遮挡改由关闭「置顶灵动岛」实现。</summary>
+    public const string LegacyFullscreenHideKey = "fullscreen_hide";
 
     /// <summary>列宽定义；电池列由硬件能力决定是否加入。</summary>
     public static readonly (string Key, string Label, double Width)[] AllColumns =

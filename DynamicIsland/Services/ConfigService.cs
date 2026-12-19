@@ -49,23 +49,63 @@ public sealed class ConfigService : IConfigService, IDisposable
         // 配置随程序放在安装目录，避免用户目录策略/权限差异；目录不可写时主程序会先提权。
         ConfigPath = Path.Combine(AppContext.BaseDirectory, AppConstants.ConfigFile);
         _root = Load();
-        RemoveLegacyKeys();
+        Migrate();
     }
 
     /// <summary>
-    /// 已下线功能残留在 config.json 里的键，启动时直接删掉，避免无用配置越积越多。
-    /// 「全屏时自动隐藏」已移除，全屏遮挡改由关闭「置顶灵动岛」实现。
+    /// 按 config_version 做前向迁移：只删已知下线键、写回新版本号，未知键原样保留。
+    /// 版本号高于当前（配置来自更新版本）时整份跳过，不删键也不回写版本——
+    /// 这样用户回滚到旧程序后，旧代码仍能读到这里认识的全部键，未知的键则被忽略。
     /// </summary>
-    private void RemoveLegacyKeys()
+    private void Migrate()
     {
-        const string legacyKey = "fullscreen_hide";
-        if (!_root.ContainsKey(legacyKey))
+        int stored = ReadInt(AppConstants.ConfigVersionKey) ?? 0;
+        if (stored > AppConstants.ConfigSchemaVersion)
         {
             return;
         }
 
-        _root.Remove(legacyKey);
-        Save();
+        bool changed = false;
+        // ==== v0 -> v1 ====
+        // 「全屏时自动隐藏」已下线，全屏遮挡改由关闭「置顶灵动岛」实现。
+        if (stored < 1 && _root.Remove(AppConstants.LegacyFullscreenHideKey))
+        {
+            changed = true;
+        }
+
+        if (stored != AppConstants.ConfigSchemaVersion)
+        {
+            _root[AppConstants.ConfigVersionKey] = AppConstants.ConfigSchemaVersion;
+            changed = true;
+        }
+
+        if (changed)
+        {
+            Save();
+        }
+    }
+
+    public int ConfigSchemaVersion => ReadInt(AppConstants.ConfigVersionKey) ?? 0;
+
+    /// <summary>升级安装前把当前配置另存为带版本号的备份；返回备份路径，失败返回 null。</summary>
+    public string? BackupForUpgrade()
+    {
+        string backup = $"{ConfigPath}.v{ConfigSchemaVersion}.bak";
+        try
+        {
+            if (!File.Exists(ConfigPath))
+            {
+                return null;
+            }
+
+            File.Copy(ConfigPath, backup, overwrite: true);
+            return backup;
+        }
+        catch
+        {
+            // 备份失败不阻塞升级流程；调用方据此决定是否为 null 提示用户。
+            return null;
+        }
     }
 
     public event EventHandler? Changed;

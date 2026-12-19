@@ -16,13 +16,12 @@ public partial class IslandWindow : Window
     private readonly IslandViewModel _viewModel;
     private nint _handle;
     private bool _positioned;
+    // 收进托盘期间窗口区域被清空；列数/DPI 变化触发的 ApplyGeometry 不能把区域重建回来。
+    private bool _collapsed;
     private double _lastWidth;
     // 当前可见高度（DIP）：DPI 变化后要按同一高度重建区域，缓存下来免去重复推算。
     private double _visibleHeight;
     private MenuItem? _photoRotateItem;
-
-    // 区域宽度的取整余量：右边缘按像素向上取整会多出 1~2 像素的透明硬边。
-    private const double RegionWidthInset = 2;
 
     public IslandWindow(IslandViewModel viewModel)
     {
@@ -96,29 +95,64 @@ public partial class IslandWindow : Window
     }
 
     /// <summary>
-    /// 收进托盘时不销毁 HWND，只做全透明与忽略命中：
+    /// 收进托盘时不销毁 HWND，只清空窗口区域与忽略命中：
     /// 第二实例靠 Process.MainWindowHandle 才能找到并激活它。
+    /// 禁用 AllowsTransparency 后窗口非 layered，Opacity=0 不再隐形，改用空窗口区域。
     /// </summary>
     private void SetCollapsedAppearance(bool collapsed)
     {
+        _collapsed = collapsed;
         if (collapsed)
         {
-            Opacity = 0;
+            ClearRegion();
             IsHitTestVisible = false;
             return;
         }
 
-        Opacity = 1;
         IsHitTestVisible = true;
         if (!IsVisible)
         {
             Show();
         }
 
-        // 从托盘恢复时置前：Topmost 关闭时窗口可能被其他窗口盖住，仅恢复不透明度用户看不到变化。
+        // 恢复时重建圆角区域：收起期间区域被清空，不重建窗口会整块显示（含方角）。
+        if (_handle != nint.Zero)
+        {
+            UpdateRegion(_visibleHeight);
+        }
+
+        // 从托盘恢复时置前：Topmost 关闭时窗口可能被其他窗口盖住，仅恢复区域用户看不到变化。
         Activate();
         nint handle = _handle != nint.Zero ? _handle : new WindowInteropHelper(this).EnsureHandle();
         WindowApi.BringToFront(handle);
+    }
+
+    /// <summary>把窗口区域设为空矩形，让整个 HWND 不可见但仍可被第二实例按句柄激活。</summary>
+    private void ClearRegion()
+    {
+        if (_handle == nint.Zero)
+        {
+            return;
+        }
+
+        try
+        {
+            nint region = WindowApi.CreateRectRgn(0, 0, 0, 0);
+            if (region == nint.Zero)
+            {
+                return;
+            }
+
+            if (WindowApi.SetWindowRgn(_handle, region, true) == 0)
+            {
+                // 设置失败时窗口不接管区域句柄，必须手动释放，否则泄漏 GDI 对象。
+                _ = WindowApi.DeleteObject(region);
+            }
+        }
+        catch
+        {
+            // 与 UpdateRegion 同理：区域操作失败不影响托盘逻辑。
+        }
     }
 
     private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -232,18 +266,29 @@ public partial class IslandWindow : Window
 
     private void UpdateRegion(double visibleHeight)
     {
-        if (_handle == nint.Zero || visibleHeight <= 0)
+        // 收进托盘期间区域被清空，列数/DPI 变化的重算必须跳过，否则会把窗口重新显示出来。
+        if (_collapsed || _handle == nint.Zero || visibleHeight <= 0)
         {
             return;
         }
 
         try
         {
+            double fit = _viewModel.Fit;
             double dip = VisualTreeHelper.GetDpi(this).PixelsPerDip;
-            int width = Math.Max(1, (int)Math.Ceiling((Width - RegionWidthInset) * dip));
-            int height = Math.Max(1, (int)Math.Ceiling(visibleHeight * dip));
-            int radius = height / 2;
-            nint region = WindowApi.CreateRoundRectRgn(0, 0, width, height, radius, radius);
+            // 外框在窗口内垂直居中：窗口高 (StripHeight + MorphWindowPad) * fit，
+            // 外框高 visibleHeight，上下各留 (Height - visibleHeight) / 2。
+            // 区域必须对准外框而非窗口左上角，否则下缘会被裁掉；右缘留足整宽向上取整。
+            double topDip = Math.Max(0, (Height - visibleHeight) / 2);
+            int top = (int)Math.Floor(topDip * dip);
+            int bottom = (int)Math.Ceiling((topDip + visibleHeight) * dip);
+            int right = (int)Math.Ceiling(Width * dip);
+            int height = Math.Max(1, bottom - top);
+
+            // CreateRoundRectRgn 的椭圆参数是直径不是半径：外框 CornerRadius=22 缩放后
+            // 直径 = 44 = 胶囊整高，与绘制外框的圆角完全一致。
+            int ellipse = Math.Min(height, (int)Math.Round(OuterBorder.CornerRadius.TopLeft * fit * dip * 2));
+            nint region = WindowApi.CreateRoundRectRgn(0, top, right, bottom, ellipse, ellipse);
             if (region == nint.Zero)
             {
                 // 创建失败时 SetWindowRgn 会把 0 当成"取消区域"，白等一次系统调用。

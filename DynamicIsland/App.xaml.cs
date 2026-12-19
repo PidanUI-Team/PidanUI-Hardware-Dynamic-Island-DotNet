@@ -92,6 +92,7 @@ public partial class App : Application
         services.AddSingleton<IPhotoService, PhotoService>();
         services.AddSingleton<IErrorReportService, ErrorReportService>();
         services.AddSingleton<ITrayService, TrayService>();
+        services.AddSingleton<IUpdateService, UpdateService>();
         services.AddSingleton<IslandViewModel>();
         services.AddTransient<SettingsViewModel>();
         services.AddTransient<ReportViewModel>();

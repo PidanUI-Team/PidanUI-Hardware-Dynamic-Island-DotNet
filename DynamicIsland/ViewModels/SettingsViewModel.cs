@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.IO;
 using System.Windows.Input;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -24,11 +25,15 @@ public sealed partial class SettingsViewModel : ObservableObject
         };
 
     private readonly IslandViewModel _island;
+    private readonly IUpdateService _update;
+    private readonly ILogService _log;
     private readonly PropertyChangedEventHandler _onIslandPropertyChanged;
 
-    public SettingsViewModel(IslandViewModel island)
+    public SettingsViewModel(IslandViewModel island, IUpdateService update, ILogService log)
     {
         _island = island;
+        _update = update;
+        _log = log;
         // ==== 共享状态同步 ====
         // 面板与主窗共用 IslandViewModel，后台采样或右键操作后必须通知面板刷新。
         // 面板关闭时由 Detach() 退订，避免每次打开都向长生命周期的主 VM 挂一个新处理器。
@@ -332,6 +337,153 @@ public sealed partial class SettingsViewModel : ObservableObject
         catch
         {
             // 浏览器不可用时静默失败，不影响设置面板。
+        }
+    }
+
+    // ==== 在线更新 ====
+    private string _updateStatus = "尚未检查更新";
+    private bool _isCheckingUpdate;
+    private bool _isDownloadingUpdate;
+    private int _updateProgress;
+    private string? _downloadedInstaller;
+
+    public string UpdateStatus
+    {
+        get => _updateStatus;
+        set => SetProperty(ref _updateStatus, value);
+    }
+
+    public bool IsCheckingUpdate
+    {
+        get => _isCheckingUpdate;
+        set => SetProperty(ref _isCheckingUpdate, value);
+    }
+
+    public bool IsDownloadingUpdate
+    {
+        get => _isDownloadingUpdate;
+        set => SetProperty(ref _isDownloadingUpdate, value);
+    }
+
+    public int UpdateProgress
+    {
+        get => _updateProgress;
+        set => SetProperty(ref _updateProgress, value);
+    }
+
+    public bool HasDownloadedInstaller => _downloadedInstaller is not null;
+
+    /// <summary>
+    /// 检查更新：仅查询版本，不自动下载、不安装。两个源都失败时把错误呈现在状态里。
+    /// </summary>
+    [RelayCommand]
+    private async Task CheckUpdateAsync()
+    {
+        if (IsCheckingUpdate)
+        {
+            return;
+        }
+
+        IsCheckingUpdate = true;
+        UpdateStatus = "正在检查更新…";
+        try
+        {
+            UpdateCheckResult result = await _update.CheckAsync().ConfigureAwait(true);
+            if (result.Error is not null)
+            {
+                UpdateStatus = $"检查失败：{result.Error}";
+                return;
+            }
+
+            if (result.HasUpdate)
+            {
+                UpdateStatus = $"发现新版本 {result.LatestVersion}（来源 {result.Source}），可下载安装包";
+            }
+            else
+            {
+                UpdateStatus = result.Release is null
+                    ? "未获取到版本信息"
+                    : $"已是最新版本（{result.Release.TagName}）";
+            }
+        }
+        catch (Exception ex)
+        {
+            _log.Error("检查更新失败", ex);
+            UpdateStatus = $"检查失败：{ex.Message}";
+        }
+        finally
+        {
+            IsCheckingUpdate = false;
+        }
+    }
+
+    /// <summary>
+    /// 下载当前检查到的最新版本安装包到临时目录。只落盘、不执行安装，
+    /// 下载完成后给出路径与 SHA256 说明，由用户自行运行安装包完成升级。
+    /// </summary>
+    [RelayCommand]
+    private async Task DownloadUpdateAsync()
+    {
+        if (IsDownloadingUpdate)
+        {
+            return;
+        }
+
+        IsDownloadingUpdate = true;
+        UpdateProgress = 0;
+        UpdateStatus = "正在下载安装包…";
+        try
+        {
+            // 重新查一次，避免用户在设置面板停留期间版本已变化。
+            UpdateCheckResult check = await _update.CheckAsync().ConfigureAwait(true);
+            if (check.Error is not null || check.Release is null)
+            {
+                UpdateStatus = $"下载失败：{check.Error ?? "未获取到版本信息"}";
+                return;
+            }
+
+            Progress<int> progress = new(value => UpdateProgress = value);
+            UpdateDownloadResult result = await _update.DownloadAsync(check.Release, progress).ConfigureAwait(true);
+            if (!result.Success)
+            {
+                UpdateStatus = $"下载失败：{result.Error}";
+                return;
+            }
+
+            _downloadedInstaller = result.InstallerPath;
+            OnPropertyChanged(nameof(HasDownloadedInstaller));
+            UpdateStatus = $"已下载到：{result.InstallerPath}；{result.ChecksumNote}（请手动运行安装包完成升级）";
+        }
+        catch (Exception ex)
+        {
+            _log.Error("下载更新包失败", ex);
+            UpdateStatus = $"下载失败：{ex.Message}";
+        }
+        finally
+        {
+            IsDownloadingUpdate = false;
+        }
+    }
+
+    /// <summary>在资源管理器中打开下载目录，方便用户找到安装包。</summary>
+    [RelayCommand]
+    private void OpenDownloadFolder()
+    {
+        try
+        {
+            // 未下载过安装包时目录尚不存在，先建好再打开，否则 ShellExecute 抛异常被吞掉。
+            if (!Directory.Exists(_update.DownloadDirectory))
+            {
+                Directory.CreateDirectory(_update.DownloadDirectory);
+            }
+            Process.Start(new ProcessStartInfo(_update.DownloadDirectory)
+            {
+                UseShellExecute = true,
+            });
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"打开下载目录失败：{ex.Message}");
         }
     }
 

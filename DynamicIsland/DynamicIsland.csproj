@@ -12,7 +12,10 @@
     <AssemblyName>PidanUI_DynamicIsland</AssemblyName>
     <ApplicationIcon>Resources\island.ico</ApplicationIcon>
 	<AssemblyTitle>PidanUI 硬件监控灵动岛</AssemblyTitle>
-	<AssemblyVersion>1.1.5.1</AssemblyVersion>
+	<!-- 版本特性统一在 AssemblyInfo.cs 手写，关闭 SDK 自动生成避免重复定义 -->
+	<GenerateAssemblyVersionAttribute>false</GenerateAssemblyVersionAttribute>
+	<GenerateAssemblyFileVersionAttribute>false</GenerateAssemblyFileVersionAttribute>
+	<GenerateAssemblyInformationalVersionAttribute>false</GenerateAssemblyInformationalVersionAttribute>
 	<Company>PidanUI Team</Company>
 	<Copyright>2026 PidanUI Team</Copyright>
 	<ApplicationManifest>app.manifest</ApplicationManifest>
@@ -41,7 +44,8 @@
   <ItemGroup>
     <Resource Include="Resources\avatar.png" />
     <Resource Include="Resources\gear_sticker.png" />
-    <None Update="Resources\island.ico" CopyToOutputDirectory="PreserveNewest" />
+    <!-- 托盘图标改嵌入：ApplicationIcon 编译期读源文件给 exe，与此不冲突，源文件仍需留在仓库 -->
+    <Resource Include="Resources\island.ico" />
     <None Update="app.manifest" CopyToOutputDirectory="Never" />
   </ItemGroup>
 
