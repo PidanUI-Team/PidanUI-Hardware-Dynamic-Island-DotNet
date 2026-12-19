@@ -29,6 +29,8 @@ public sealed class UpdateService : IUpdateService
 
     // 上次成功的检查链接：优先复用命中的源，减少 successive 检查对失败镜像的重复尝试。
     private static string? _lastGoodCheckUrl;
+    // 上次成功的下载链接：下载候选同样优先命中它，避免每次都从已失效的镜像开始。
+    private static string? _lastGoodDownloadUrl;
     private readonly ILogService _log;
 
     public UpdateService(ILogService log) => _log = log;
@@ -52,7 +54,8 @@ public sealed class UpdateService : IUpdateService
         // GitHub 主源同样走代理：v4 → v6 → 原始直链，任一命中即停；全部失败再回退 AtomGit。
         // 上次成功的源提到队首，且先按 DNS 可达性过滤，避免对本机解析不了的镜像（如 v6）
         // 发起注定失败的 HTTP 请求——那正是调试器里 HttpRequestException / TaskCanceledException 的来源。
-        IReadOnlyList<string> candidates = PreferLastGood(BuildUrlCandidates(AppConstants.GitHubLatestReleaseUrl));
+        IReadOnlyList<string> candidates = PreferLastGood(
+            BuildUrlCandidates(AppConstants.GitHubLatestReleaseUrl), _lastGoodCheckUrl);
         (ReleaseInfo? release, UpdateSource source, string? error) =
             await FetchFirstSuccessAsync(candidates, UpdateSource.GitHub, cancellationToken);
 
@@ -94,14 +97,28 @@ public sealed class UpdateService : IUpdateService
 
         // 下载候选按优先级排列：GitHub 源先走 v4 镜像，再 v6 镜像，最后回退原始直链；
         // 非 GitHub 源（AtomGit）本就是国内可达节点，只有一个原始链接。
-        // 逐个尝试，前一个失败才换下一个，避免镜像抖动时直接放弃更新。
-        IReadOnlyList<string> candidates = BuildUrlCandidates(installer.DownloadUrl);
+        // 与检查路径一致：上次成功的源提到队首，且先按域名可达性过滤 ——
+        // 否则域名能解析但连接被黑洞的镜像会把每个候选拖满 180 秒，最坏 6 分钟才回落直链。
+        IReadOnlyList<string> candidates = PreferLastGood(
+            BuildUrlCandidates(installer.DownloadUrl), _lastGoodDownloadUrl ?? _lastGoodCheckUrl);
+        // 换源时新候选从 0 重新上报会让进度条倒退，看起来像下载重启；用单调包装吃掉回跳。
+        IProgress<int>? monotonic = progress is null ? null : new MonotonicProgress(progress);
         Exception? lastError = null;
         foreach (string url in candidates)
         {
+            // 解析不了（或刚被判定连不通）的镜像直接跳过，不发请求、不等超时。
+            if (!await IsHostReachableAsync(url, cancellationToken).ConfigureAwait(false))
+            {
+                _log.Warn($"下载源 {url} 域名不可达，跳过");
+                lastError ??= new HttpRequestException($"域名无法解析：{url}");
+                continue;
+            }
+
             try
             {
-                return await DownloadFromAsync(url, installer, progress, cancellationToken);
+                UpdateDownloadResult result = await DownloadFromAsync(url, installer, monotonic, cancellationToken);
+                Volatile.Write(ref _lastGoodDownloadUrl, url);
+                return result;
             }
             catch (Exception ex)
             {
@@ -111,6 +128,7 @@ public sealed class UpdateService : IUpdateService
                     throw;
                 }
                 lastError = ex;
+                MarkHostUnreachable(url, ex);
                 _log.Warn($"下载源 {url} 失败：{ex.Message}；尝试下一个候选");
             }
         }
@@ -136,22 +154,38 @@ public sealed class UpdateService : IUpdateService
                || uri.Host.Equals("objects.githubusercontent.com", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>把上次成功的链接提到候选队首，命中后可直接复用，减少重复踩失败镜像。</summary>
-    private static IReadOnlyList<string> PreferLastGood(IReadOnlyList<string> candidates)
+    private static IReadOnlyList<string> PreferLastGood(IReadOnlyList<string> candidates, string? lastGood)
     {
-        string? good = _lastGoodCheckUrl;
-        if (good is null || !candidates.Contains(good, StringComparer.Ordinal))
+        if (lastGood is null || !candidates.Contains(lastGood, StringComparer.Ordinal))
         {
             return candidates;
         }
-        List<string> reordered = [good];
-        reordered.AddRange(candidates.Where(u => !string.Equals(u, good, StringComparison.Ordinal)));
+        List<string> reordered = [lastGood];
+        reordered.AddRange(candidates.Where(u => !string.Equals(u, lastGood, StringComparison.Ordinal)));
         return reordered;
     }
 
     /// <summary>
-    /// 解析 host 并缓存失败结果：解析不了的域名在 TTL 内直接判不可达，不再发 HTTP 请求。
-    /// 这样调试器不会为 v6 这类本机无法解析的镜像反复抛 HttpRequestException；成功一次即清除缓存。
-    /// 用异步 DNS 查询并在线程池执行，避免在 UI 线程上阻塞。
+    /// 连接类失败（解析不到、握手失败、连接被重置）写入不可达缓存，
+    /// 让同一 host 在 TTL 内被后续检查/下载直接跳过。纯粹的超时与哈希不符不写入。
+    /// </summary>
+    private static void MarkHostUnreachable(string url, Exception error)
+    {
+        if (error is not (HttpRequestException or SocketException))
+        {
+            return;
+        }
+
+        if (Uri.TryCreate(url, UriKind.Absolute, out Uri? uri))
+        {
+            DnsFailures[uri.Host] = DateTimeOffset.UtcNow;
+        }
+    }
+
+    /// <summary>
+    /// 解析 host 并缓存失败结果：解析不了（或已被 <see cref="MarkHostUnreachable"/> 标记为连不通）的域名
+    /// 在 TTL 内直接判不可达，不再发请求。这样调试器不会为 v6 这类本机无法解析的镜像反复抛
+    /// HttpRequestException；成功一次即清除缓存。用异步 DNS 查询，避免在 UI 线程上阻塞。
     /// </summary>
     private static async Task<bool> IsHostReachableAsync(string url, CancellationToken cancellationToken)
     {
@@ -209,11 +243,16 @@ public sealed class UpdateService : IUpdateService
         IProgress<int>? progress,
         CancellationToken cancellationToken)
     {
-        // 下载按单个候选独立计时：镜像慢但可用时给足预算，卡死时也能在预算内超时换源。
+        // 下载按单个候选独立计时：镜像慢但可用时给足预算（180 秒总上限）。
         using CancellationTokenSource downloadTimeout = new(TimeSpan.FromSeconds(AppConstants.UpdateDownloadTimeoutSeconds));
         using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(
             cancellationToken, downloadTimeout.Token);
-        CancellationToken token = linked.Token;
+        // 无数据容忍：连接/读取每有一次进展就续期，连续 20 秒没有任何字节即判定该源卡死并换源。
+        // 这样「域名能解析但连接黑洞」的镜像不会被拖满 180 秒，而慢速但仍在传输的镜像不会被误杀。
+        using CancellationTokenSource stall = CancellationTokenSource.CreateLinkedTokenSource(linked.Token);
+        TimeSpan stallTimeout = TimeSpan.FromSeconds(AppConstants.UpdateDownloadStallTimeoutSeconds);
+        stall.CancelAfter(stallTimeout);
+        CancellationToken token = stall.Token;
 
         Directory.CreateDirectory(DownloadDirectory);
         // 只取文件名，忽略 release 附件的目录部分，避免拼出下载目录之外的路径。
@@ -239,6 +278,8 @@ public sealed class UpdateService : IUpdateService
                 int read;
                 while ((read = await remote.ReadAsync(buffer, token)) > 0)
                 {
+                    // 收到字节即续期：只有真正停下来才触发 20 秒判定。
+                    stall.CancelAfter(stallTimeout);
                     await file.WriteAsync(buffer.AsMemory(0, read), token);
                     hasher.AppendData(buffer.AsSpan(0, read));
                     written += read;
@@ -282,11 +323,48 @@ public sealed class UpdateService : IUpdateService
             _log.Info($"更新包下载完成：{target}；源={url}；{note}");
             return new UpdateDownloadResult(true, target, note, verified, null);
         }
+        catch (OperationCanceledException) when (
+            downloadTimeout.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            // 总预算耗尽：清掉半成品并换成明确文案，避免上层只能看到无信息的取消异常。
+            TryDeletePartial(staging);
+            throw new TimeoutException(
+                $"下载源 {url} 超过 {AppConstants.UpdateDownloadTimeoutSeconds} 秒仍未完成，判定超时");
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            // 既不是用户取消、也不是总超时，只剩「无数据」这一条路径。
+            TryDeletePartial(staging);
+            throw new TimeoutException(
+                $"下载源 {url} 连续 {AppConstants.UpdateDownloadStallTimeoutSeconds} 秒没有数据，判定该源卡死");
+        }
         catch
         {
             // 超时或中断只清理临时文件，不碰正式路径，避免误删上一次Downloads里的完整包。
             TryDeletePartial(staging);
             throw;
+        }
+    }
+
+    /// <summary>把逐候选的 0~100 进度折算成全局单调序列：换源时新候选从 0 上报也不会让进度条倒退。</summary>
+    private sealed class MonotonicProgress(IProgress<int> inner) : IProgress<int>
+    {
+        private int _reported;
+
+        public void Report(int value)
+        {
+            int previous = Volatile.Read(ref _reported);
+            while (value > previous)
+            {
+                int observed = Interlocked.CompareExchange(ref _reported, value, previous);
+                if (observed == previous)
+                {
+                    inner.Report(value);
+                    return;
+                }
+
+                previous = observed;
+            }
         }
     }
 
