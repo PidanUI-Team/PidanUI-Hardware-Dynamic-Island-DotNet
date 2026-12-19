@@ -154,6 +154,8 @@ public sealed class UpdateService : IUpdateService
         Directory.CreateDirectory(DownloadDirectory);
         // 只取文件名，忽略 release 附件的目录部分，避免拼出下载目录之外的路径。
         string target = Path.Combine(DownloadDirectory, Path.GetFileName(installer.Name));
+        // 先写临时文件、成功后再原子替换为正式路径，中途失败不会留下被误认成完整安装包的半成品。
+        string staging = target + ".download";
         try
         {
             using HttpResponseMessage response = await Http.GetAsync(
@@ -162,23 +164,29 @@ public sealed class UpdateService : IUpdateService
 
             long? total = response.Content.Headers.ContentLength;
             await using Stream remote = await response.Content.ReadAsStreamAsync(token);
-            await using FileStream file = new(target, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true);
-
-            byte[] buffer = new byte[81920];
-            long written = 0;
-            int read;
-            while ((read = await remote.ReadAsync(buffer, token)) > 0)
+            string sha;
+            // SHA256 边下载边算：旧实现对已用 FileShare.None 打开的文件再 OpenRead 算哈希，
+            // 必然触发共享冲突 IOException；改为流式累加，全程只持有写句柄，不再二次打开。
+            await using (FileStream file = new(staging, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true))
+            using (IncrementalHash hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256))
             {
-                await file.WriteAsync(buffer.AsMemory(0, read), token);
-                written += read;
-                if (total is > 0)
+                byte[] buffer = new byte[81920];
+                long written = 0;
+                int read;
+                while ((read = await remote.ReadAsync(buffer, token)) > 0)
                 {
-                    progress?.Report((int)(written * 100 / total.Value));
+                    await file.WriteAsync(buffer.AsMemory(0, read), token);
+                    hasher.AppendData(buffer.AsSpan(0, read));
+                    written += read;
+                    if (total is > 0)
+                    {
+                        progress?.Report((int)(written * 100 / total.Value));
+                    }
                 }
-            }
 
-            await file.FlushAsync(token);
-            string sha = await ComputeSha256Async(target, token);
+                await file.FlushAsync(token);
+                sha = Convert.ToHexString(hasher.GetHashAndReset()).ToLowerInvariant();
+            } // 此处关闭写句柄，随后才能安全地移动/覆盖文件。
 
             // GitHub 的 assets 带 digest（sha256:xxx），AtomGit 文档无此字段。
             // 有校验值则比对，没有则只记录实际值供人工核对，不阻断下载。
@@ -198,14 +206,16 @@ public sealed class UpdateService : IUpdateService
                 note = $"源未提供校验值，实际 SHA256：{sha}";
             }
 
+            // 写句柄已关闭，原子替换正式路径；目标若存在同名的旧半成品会被覆盖。
+            File.Move(staging, target, overwrite: true);
             progress?.Report(100);
             _log.Info($"更新包下载完成：{target}；源={url}；{note}");
             return new UpdateDownloadResult(true, target, note, verified, null);
         }
         catch
         {
-            // 超时或中断会留下半截文件，删掉避免被误认为完整安装包后重试又覆盖。
-            TryDeletePartial(target);
+            // 超时或中断只清理临时文件，不碰正式路径，避免误删上一次Downloads里的完整包。
+            TryDeletePartial(staging);
             throw;
         }
     }
@@ -341,13 +351,6 @@ public sealed class UpdateService : IUpdateService
             .OrderByDescending(a => a.Name.Contains("installer", StringComparison.OrdinalIgnoreCase))
             .FirstOrDefault()
            ?? assets.FirstOrDefault(a => a.Name.EndsWith(".msi", StringComparison.OrdinalIgnoreCase));
-
-    private static async Task<string> ComputeSha256Async(string path, CancellationToken cancellationToken)
-    {
-        await using FileStream stream = File.OpenRead(path);
-        byte[] hash = await SHA256.HashDataAsync(stream, cancellationToken);
-        return Convert.ToHexString(hash).ToLowerInvariant();
-    }
 
     private static string ShortHash(string sha) => sha.Length <= 12 ? sha : sha[..12];
 }
