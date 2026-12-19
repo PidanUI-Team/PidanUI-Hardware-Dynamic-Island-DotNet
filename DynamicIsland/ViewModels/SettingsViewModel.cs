@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.IO;
 using System.Windows.Input;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -470,6 +471,8 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         try
         {
+            // 未下载过安装包时目录尚不存在，先建好再打开，否则 ShellExecute 抛异常被吞掉。
+            Directory.CreateDirectory(_update.DownloadDirectory);
             Process.Start(new ProcessStartInfo(_update.DownloadDirectory)
             {
                 UseShellExecute = true,
