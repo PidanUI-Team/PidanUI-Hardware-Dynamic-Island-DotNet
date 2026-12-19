@@ -36,6 +36,11 @@ internal static partial class WindowApi
     [UnmanagedCallConv(CallConvs = [typeof(CallConvStdcall)])]
     internal static partial nint CreateRoundRectRgn(int left, int top, int right, int bottom, int width, int height);
 
+    // 空矩形区域：收进托盘时用它把窗口区域清空，实现真正隐形（Opacity 在非 layered 窗口下无效）。
+    [LibraryImport("gdi32.dll", EntryPoint = "CreateRectRgn")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvStdcall)])]
+    internal static partial nint CreateRectRgn(int left, int top, int right, int bottom);
+
     [LibraryImport("user32.dll", EntryPoint = "SetWindowRgn", SetLastError = true)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvStdcall)])]
     internal static partial int SetWindowRgn(nint window, nint region, [MarshalAs(UnmanagedType.Bool)] bool redraw);

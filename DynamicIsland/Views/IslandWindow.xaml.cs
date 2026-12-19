@@ -16,6 +16,8 @@ public partial class IslandWindow : Window
     private readonly IslandViewModel _viewModel;
     private nint _handle;
     private bool _positioned;
+    // 收进托盘期间窗口区域被清空；列数/DPI 变化触发的 ApplyGeometry 不能把区域重建回来。
+    private bool _collapsed;
     private double _lastWidth;
     // 当前可见高度（DIP）：DPI 变化后要按同一高度重建区域，缓存下来免去重复推算。
     private double _visibleHeight;
@@ -93,29 +95,64 @@ public partial class IslandWindow : Window
     }
 
     /// <summary>
-    /// 收进托盘时不销毁 HWND，只做全透明与忽略命中：
+    /// 收进托盘时不销毁 HWND，只清空窗口区域与忽略命中：
     /// 第二实例靠 Process.MainWindowHandle 才能找到并激活它。
+    /// 禁用 AllowsTransparency 后窗口非 layered，Opacity=0 不再隐形，改用空窗口区域。
     /// </summary>
     private void SetCollapsedAppearance(bool collapsed)
     {
+        _collapsed = collapsed;
         if (collapsed)
         {
-            Opacity = 0;
+            ClearRegion();
             IsHitTestVisible = false;
             return;
         }
 
-        Opacity = 1;
         IsHitTestVisible = true;
         if (!IsVisible)
         {
             Show();
         }
 
-        // 从托盘恢复时置前：Topmost 关闭时窗口可能被其他窗口盖住，仅恢复不透明度用户看不到变化。
+        // 恢复时重建圆角区域：收起期间区域被清空，不重建窗口会整块显示（含方角）。
+        if (_handle != nint.Zero)
+        {
+            UpdateRegion(_visibleHeight);
+        }
+
+        // 从托盘恢复时置前：Topmost 关闭时窗口可能被其他窗口盖住，仅恢复区域用户看不到变化。
         Activate();
         nint handle = _handle != nint.Zero ? _handle : new WindowInteropHelper(this).EnsureHandle();
         WindowApi.BringToFront(handle);
+    }
+
+    /// <summary>把窗口区域设为空矩形，让整个 HWND 不可见但仍可被第二实例按句柄激活。</summary>
+    private void ClearRegion()
+    {
+        if (_handle == nint.Zero)
+        {
+            return;
+        }
+
+        try
+        {
+            nint region = WindowApi.CreateRectRgn(0, 0, 0, 0);
+            if (region == nint.Zero)
+            {
+                return;
+            }
+
+            if (WindowApi.SetWindowRgn(_handle, region, true) == 0)
+            {
+                // 设置失败时窗口不接管区域句柄，必须手动释放，否则泄漏 GDI 对象。
+                _ = WindowApi.DeleteObject(region);
+            }
+        }
+        catch
+        {
+            // 与 UpdateRegion 同理：区域操作失败不影响托盘逻辑。
+        }
     }
 
     private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -229,7 +266,8 @@ public partial class IslandWindow : Window
 
     private void UpdateRegion(double visibleHeight)
     {
-        if (_handle == nint.Zero || visibleHeight <= 0)
+        // 收进托盘期间区域被清空，列数/DPI 变化的重算必须跳过，否则会把窗口重新显示出来。
+        if (_collapsed || _handle == nint.Zero || visibleHeight <= 0)
         {
             return;
         }
