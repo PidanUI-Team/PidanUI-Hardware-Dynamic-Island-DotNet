@@ -35,10 +35,15 @@ public sealed partial class MetricToggleViewModel : ObservableObject
         get => _getter();
         set
         {
-            if (value != _getter() && IsSupported)
+            if (value == _getter() || !IsSupported)
             {
-                _setter(value);
+                return;
             }
+
+            _setter(value);
+            // 主 VM 可能拒绝这次改动（6 列上限 / 至少保留一列）：立即回读真实状态，
+            // 不让开关停在用户点击后的位置，避免"开关开着却没有列"的错觉。
+            OnPropertyChanged(nameof(IsEnabled));
         }
     }
 

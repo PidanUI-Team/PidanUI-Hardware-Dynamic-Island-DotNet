@@ -12,7 +12,7 @@ public sealed partial class MetricColumnViewModel(MetricKind kind, string label,
     public MetricKind Kind { get; } = kind;
     public string Label { get; } = label;
 
-    /// <summary>该列实际占据的宽度（参考列宽 + 列间距，各列并不相同）。</summary>
+    /// <summary>该列实际占据的宽度（列宽 + 列间距）；所有监控列等宽。</summary>
     public double Width { get; } = width;
 
     /// <summary>圆环直径：与 AppConstants 同源，XAML 绑定取值，避免两处数字漂移。</summary>

@@ -120,35 +120,38 @@ public static class AppConstants
 
     /// <summary>
     /// 列定义：前六项为原有监控列（满列基准的来源），后四项为默认隐藏的可选列
-    /// （音量、亮度、蓝牙、Wi-Fi）。Width 是该列的参考宽度，实际渲染宽度为 Width + ColumnGap，
-    /// 各列并不等宽（网速要同时放下下行与上行两个读数）。
+    /// （音量、亮度、蓝牙、Wi-Fi）。所有监控列等宽，实际渲染宽度为 ColumnWidth + ColumnGap。
     /// </summary>
-    public static readonly (string Key, string Label, double Width)[] AllColumns =
+    public static readonly (string Key, string Label)[] AllColumns =
     [
-        ("cpu", "CPU", 66),
-        ("mem", "内存", 66),
-        ("gpu", "GPU", 88),
-        ("disk", "磁盘", 66),
-        ("bat", "电池", 86),
-        ("net", "网速", 132),
-        ("vol", "音量", 66),
-        ("bri", "亮度", 66),
-        ("bt", "蓝牙", 66),
-        ("wifi", "Wi-Fi", 66),
+        ("cpu", "CPU"),
+        ("mem", "内存"),
+        ("gpu", "GPU"),
+        ("disk", "磁盘"),
+        ("bat", "电池"),
+        ("net", "网速"),
+        ("vol", "音量"),
+        ("bri", "亮度"),
+        ("bt", "蓝牙"),
+        ("wifi", "Wi-Fi"),
     ];
 
     /// <summary>
-    /// 原六列满列基准的宽度总和：以 AllColumns 前 MaxColumns 项为唯一来源推导，
-    /// 不再手抄一份数字，避免调整列宽时两处漂移。新增可选列不参与。
+    /// 单列内容的参考宽度：所有监控列等宽，网速这类读数较长的列靠文本等比缩小适配，
+    /// 不再单独加宽（满列 6 列 × 84 + 6 × 间距 = 564，与满列基准宽度一致）。
     /// </summary>
-    private static readonly double ReferenceColumnWidthSum =
-        AllColumns.Take(MaxColumns).Sum(column => column.Width);
+    public const double ColumnWidth = 84;
 
     /// <summary>
-    /// 某列实际占据的宽度：参考列宽 + 列间距。各列参考宽度并不相同（网速列更宽），
-    /// 列与列之间不再另设间隙，间距由宽度本身承担。
+    /// 满列基准的宽度总和：等宽列直接由列宽与上限推导，不再手抄一份数字。
     /// </summary>
-    public static double ColumnSpan(double referenceWidth) => referenceWidth + ColumnGap;
+    private static readonly double ReferenceColumnWidthSum = MaxColumns * ColumnWidth;
+
+    /// <summary>
+    /// 某列实际占据的宽度：列宽 + 列间距。所有列等宽，列与列之间不再另设间隙，
+    /// 间距由宽度本身承担。
+    /// </summary>
+    public static double ColumnSpan => ColumnWidth + ColumnGap;
 
     /// <summary>按可见列的实际宽度合计（已含列间距）计算灵动岛总宽。</summary>
     public static double StripWidth(double columnsSpan)

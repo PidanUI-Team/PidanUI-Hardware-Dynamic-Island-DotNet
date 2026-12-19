@@ -29,6 +29,8 @@ public sealed partial class IslandViewModel : ObservableObject
     private bool _isTopmost;
     private bool _silentRestart;
     private IReadOnlySet<MetricKind> _enabledMetrics;
+    // 规范化写回配置会同步触发 OnConfigChanged：用标志挡住递归写回，只保留一次收敛。
+    private bool _normalizingMetrics;
     // 后台采样频率快于 UI 消费能力时合并为一次 UI 刷新，避免 InvokeAsync 排队堆积。
     private readonly object _sampleGate = new();
     private bool _applyScheduled;
@@ -46,8 +48,7 @@ public sealed partial class IslandViewModel : ObservableObject
         IDeviceInfoService deviceInfo)
     {
         _ui = System.Windows.Application.Current.Dispatcher;
-        _sampling = sampling;
-        _config = config;
+        _sampling = sampling;        _config = config;
         _theme = theme;
         _photo = photo;
         _scale = scale;
@@ -198,6 +199,21 @@ public sealed partial class IslandViewModel : ObservableObject
     /// <summary>监控项是否参与采集与显示。</summary>
     public bool IsMetricEnabled(MetricKind kind) => _enabledMetrics.Contains(kind);
 
+    /// <summary>列键到指标枚举的唯一映射：建列与规范化共用，避免两处各写一份 switch。</summary>
+    private static readonly Dictionary<string, MetricKind> ColumnKindByKey = new(StringComparer.Ordinal)
+    {
+        ["cpu"] = MetricKind.Cpu,
+        ["mem"] = MetricKind.Memory,
+        ["gpu"] = MetricKind.Gpu,
+        ["disk"] = MetricKind.Disk,
+        ["bat"] = MetricKind.Battery,
+        ["net"] = MetricKind.Network,
+        ["vol"] = MetricKind.Volume,
+        ["bri"] = MetricKind.Brightness,
+        ["bt"] = MetricKind.Bluetooth,
+        ["wifi"] = MetricKind.Wifi,
+    };
+
     /// <summary>设置监控项开关；写入配置后由 OnConfigChanged 统一刷新采样与列。</summary>
     public void SetMetricEnabled(MetricKind kind, bool enabled)
     {
@@ -232,17 +248,71 @@ public sealed partial class IslandViewModel : ObservableObject
     private bool IsVisibleMetric(MetricKind kind)
         => kind == MetricKind.Battery ? HasBattery : _sampling.IsMetricAvailable(kind);
 
-    /// <summary>读取配置中的监控项，必要时补开一个可显示项。</summary>
+    /// <summary>
+    /// 把配置里的启用集合收敛成"能真正占列"的集合：只有启用且硬件可见的项才占列，
+    /// 按 AllColumns 顺序保留前 MaxColumns 个，超出的启用项写回配置关闭。
+    /// 这样开关状态与列一一对应，不会出现"开关开着却没有对应列"。
+    /// 暂时不可见的启用项既不占列也不关闭，硬件回来后原样恢复。
+    /// </summary>
+    private IReadOnlySet<MetricKind> NormalizeMetricSelection(IReadOnlySet<MetricKind> enabled, bool persist)
+    {
+        List<MetricKind> dropped = [];
+        int visibleCount = 0;
+        foreach ((string key, string _) in AppConstants.AllColumns)
+        {
+            if (!ColumnKindByKey.TryGetValue(key, out MetricKind kind)
+                || !enabled.Contains(kind)
+                || !IsVisibleMetric(kind))
+            {
+                continue;
+            }
+
+            visibleCount++;
+            if (visibleCount > AppConstants.MaxColumns)
+            {
+                dropped.Add(kind);
+            }
+        }
+
+        if (dropped.Count == 0)
+        {
+            return enabled;
+        }
+
+        if (persist && !_normalizingMetrics)
+        {
+            // 写回配置会同步触发 OnConfigChanged，用标志挡住递归写回。
+            bool resume = !_normalizingMetrics;
+            _normalizingMetrics = true;
+            try
+            {
+                foreach (MetricKind kind in dropped)
+                {
+                    _config.SetMetricEnabled(kind, false);
+                }
+            }
+            finally
+            {
+                _normalizingMetrics = resume;
+            }
+
+            _log.Info($"监控列上限 {AppConstants.MaxColumns} 列，已关闭超限的 {string.Join(" / ", dropped)}");
+        }
+
+        return enabled.Where(kind => !dropped.Contains(kind)).ToHashSet();
+    }
+
+    /// <summary>读取配置中的监控项并收敛到列上限，必要时补开一个可显示项。</summary>
     private IReadOnlySet<MetricKind> ReadUsableMetrics()
     {
-        IReadOnlySet<MetricKind> enabled = _config.EnabledMetrics;
+        IReadOnlySet<MetricKind> enabled = NormalizeMetricSelection(_config.EnabledMetrics, persist: true);
         if (enabled.Any(IsVisibleMetric))
         {
             return enabled;
         }
 
         _config.SetMetricEnabled(MetricKind.Cpu, true);
-        return _config.EnabledMetrics;
+        return NormalizeMetricSelection(_config.EnabledMetrics, persist: false);
     }
 
     /// <summary>当前显示占用率的 GPU 索引；-1 表示自动取全部卡中最大值（默认口径）。</summary>
@@ -632,8 +702,8 @@ public sealed partial class IslandViewModel : ObservableObject
     private void BuildColumns()
     {
         Columns.Clear();
-        // 列宽用各列的参考宽度（网速列更宽），宽度已含列间距。
-        foreach ((string key, string label, double referenceWidth) in AppConstants.AllColumns)
+        // 所有监控列等宽，宽度已含列间距。
+        foreach ((string key, string label) in AppConstants.AllColumns)
         {
             // 列数上限 6 列，超出部分不再追加（开启前的 SetMetricEnabled 已拦截，这里兜底）。
             if (Columns.Count >= AppConstants.MaxColumns)
@@ -641,23 +711,15 @@ public sealed partial class IslandViewModel : ObservableObject
                 break;
             }
 
-            MetricKind kind = key switch
+            // 未知键直接跳过：绝不兜底成某个已有指标，否则会重复显示同一列。
+            if (!ColumnKindByKey.TryGetValue(key, out MetricKind kind))
             {
-                "cpu" => MetricKind.Cpu,
-                "mem" => MetricKind.Memory,
-                "gpu" => MetricKind.Gpu,
-                "disk" => MetricKind.Disk,
-                "bat" => MetricKind.Battery,
-                "net" => MetricKind.Network,
-                "vol" => MetricKind.Volume,
-                "bri" => MetricKind.Brightness,
-                "bt" => MetricKind.Bluetooth,
-                "wifi" => MetricKind.Wifi,
-                _ => MetricKind.Network,
-            };
+                continue;
+            }
+
             if (_enabledMetrics.Contains(kind) && IsVisibleMetric(kind))
             {
-                Columns.Add(new MetricColumnViewModel(kind, label, AppConstants.ColumnSpan(referenceWidth)));
+                Columns.Add(new MetricColumnViewModel(kind, label, AppConstants.ColumnSpan));
             }
         }
     }
@@ -674,6 +736,8 @@ public sealed partial class IslandViewModel : ObservableObject
         if (hasBattery != HasBattery)
         {
             HasBattery = hasBattery;
+            // 电池出现/消失会改变“哪些启用项真正占列”，超限项要重新收敛。
+            SyncMetricSelection();
             BuildColumns();
             ApplyTheme();
             UpdateScale();
@@ -785,15 +849,40 @@ public sealed partial class IslandViewModel : ObservableObject
     /// 硬件能力变化（插拔无线网卡、音频端点出现等）：重建监控列并刷新设置面板的置灰状态。
     /// 事件来自后台采样线程，必须切回界面线程。
     /// </summary>
+    /// <summary>
+    /// 收敛启用集合并同步到采样服务：硬件能力变化后可能有新的启用项开始占列（要进采样集），
+    /// 也可能因多出一列而超限（要按上限写回关闭）。返回是否真的改动了生效集合。
+    /// </summary>
+    private bool SyncMetricSelection()
+    {
+        IReadOnlySet<MetricKind> enabled = ReadUsableMetrics();
+        bool changed = enabled.Count != _enabledMetrics.Count
+            || _enabledMetrics.Any(kind => !enabled.Contains(kind));
+        if (!changed)
+        {
+            return false;
+        }
+
+        _enabledMetrics = enabled;
+        // GPU 监控项重新启用时允许重新判定一次可用卡集合（启用后随即重新定死）。
+        _usableGpuSetFinalized = false;
+        ApplySamplingMetrics(enabled);
+        return true;
+    }
+
     private void OnAvailabilityChanged(object? sender, EventArgs e)
     {
         _ui.InvokeAsync(() =>
         {
             int before = Columns.Count;
+            // 能力变化会改变“哪些启用项能真正占列”，先重新收敛一次：多出来的可见项要进采样集
+            // （否则列出现但读数一直是“—”），超限的启用项要写回关闭。
+            SyncMetricSelection();
             MetricFlagsRevision++;
             BuildColumns();
             ApplyTheme();
             UpdateScale();
+            ApplyValues();
             if (Columns.Count != before)
             {
                 _log.Info($"硬件能力变化，监控列 {before} → {Columns.Count} 个");
@@ -835,16 +924,10 @@ public sealed partial class IslandViewModel : ObservableObject
             ApplyValues();
         }
 
-        IReadOnlySet<MetricKind> enabled = ReadUsableMetrics();
-        bool changed = enabled.Count != _enabledMetrics.Count
-            || _enabledMetrics.Any(kind => !enabled.Contains(kind));
-        if (changed)
+        // 配置变化后统一收敛一次（含列上限），生效集合真变了才重建列。
+        // SetEnabledMetrics 会在列集合变化时重启采样时钟，让各列从同一拍开始。
+        if (SyncMetricSelection())
         {
-            _enabledMetrics = enabled;
-            // GPU 监控项重新启用时允许重新判定一次可用卡集合（启用后随即重新定死）。
-            _usableGpuSetFinalized = false;
-            // SetEnabledMetrics 会在列集合变化时重启采样时钟，让各列从同一拍开始。
-            ApplySamplingMetrics(enabled);
             BuildColumns();
             ApplyTheme();
             UpdateScale();
