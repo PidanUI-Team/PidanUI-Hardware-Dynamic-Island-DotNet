@@ -62,7 +62,13 @@ public static class AppConstants
     /// <summary>v4 镜像不可用时的备用镜像前缀。</summary>
     public const string GitHubProxyPrefixV6 = "https://v6.gh-proxy.org/";
     public const string UpdateUserAgent = "PidanUI-DynamicIsland-UpdateChecker";
-    public const int UpdateTimeoutSeconds = 15;
+    /// <summary>检查更新接口的超时：只取 release 元数据 JSON，短超时即可。</summary>
+    public const int UpdateCheckTimeoutSeconds = 15;
+    /// <summary>
+    /// 下载安装包的超时：经 gh-proxy 转发时速率可能只有 100~500 KB/s，
+    /// 实测 2.78 MB 安装包在备用镜像上需要约 19 秒，必须给足预算，否则传输被中途掐断。
+    /// </summary>
+    public const int UpdateDownloadTimeoutSeconds = 180;
 
     public const string FeedbackUrl = "https://eggyui.mysxl.cn";
     public const string FeedbackIssueUrl = "https://github.com/PidanUI-Team/PidanUI-Hardware-Dynamic-Island-DotNet/issues/new";

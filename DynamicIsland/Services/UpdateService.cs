@@ -27,7 +27,9 @@ public sealed class UpdateService : IUpdateService
 
     private static HttpClient CreateClient()
     {
-        HttpClient client = new() { Timeout = TimeSpan.FromSeconds(AppConstants.UpdateTimeoutSeconds) };
+        // 超时不放在 HttpClient 上：检查与下载差异巨大（元数据秒级、安装包经镜像可能几十秒），
+        // 统一用一个全局值会要么让慢镜像必超时、要么让检查失败回退迟钝。改由各操作用自己的 CTS 控制。
+        HttpClient client = new() { Timeout = Timeout.InfiniteTimeSpan };
         // GitHub 要求 User-Agent，缺失会返回 403；AtomGit 不强制但带上无害。
         client.DefaultRequestHeaders.UserAgent.ParseAdd(AppConstants.UpdateUserAgent);
         client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
@@ -90,6 +92,11 @@ public sealed class UpdateService : IUpdateService
             }
             catch (Exception ex)
             {
+                // 用户主动取消时不继续尝试其余源，直接交回上层。
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
                 lastError = ex;
                 _log.Warn($"下载源 {url} 失败：{ex.Message}；尝试下一个候选");
             }
@@ -138,54 +145,85 @@ public sealed class UpdateService : IUpdateService
         IProgress<int>? progress,
         CancellationToken cancellationToken)
     {
+        // 下载按单个候选独立计时：镜像慢但可用时给足预算，卡死时也能在预算内超时换源。
+        using CancellationTokenSource downloadTimeout = new(TimeSpan.FromSeconds(AppConstants.UpdateDownloadTimeoutSeconds));
+        using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(
+            cancellationToken, downloadTimeout.Token);
+        CancellationToken token = linked.Token;
+
         Directory.CreateDirectory(DownloadDirectory);
         // 只取文件名，忽略 release 附件的目录部分，避免拼出下载目录之外的路径。
         string target = Path.Combine(DownloadDirectory, Path.GetFileName(installer.Name));
-        using HttpResponseMessage response = await Http.GetAsync(
-            url, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-        response.EnsureSuccessStatusCode();
-
-        long? total = response.Content.Headers.ContentLength;
-        await using Stream remote = await response.Content.ReadAsStreamAsync(cancellationToken);
-        await using FileStream file = new(target, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true);
-
-        byte[] buffer = new byte[81920];
-        long written = 0;
-        int read;
-        while ((read = await remote.ReadAsync(buffer, cancellationToken)) > 0)
+        try
         {
-            await file.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
-            written += read;
-            if (total is > 0)
+            using HttpResponseMessage response = await Http.GetAsync(
+                url, HttpCompletionOption.ResponseHeadersRead, token);
+            response.EnsureSuccessStatusCode();
+
+            long? total = response.Content.Headers.ContentLength;
+            await using Stream remote = await response.Content.ReadAsStreamAsync(token);
+            await using FileStream file = new(target, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true);
+
+            byte[] buffer = new byte[81920];
+            long written = 0;
+            int read;
+            while ((read = await remote.ReadAsync(buffer, token)) > 0)
             {
-                progress?.Report((int)(written * 100 / total.Value));
+                await file.WriteAsync(buffer.AsMemory(0, read), token);
+                written += read;
+                if (total is > 0)
+                {
+                    progress?.Report((int)(written * 100 / total.Value));
+                }
+            }
+
+            await file.FlushAsync(token);
+            string sha = await ComputeSha256Async(target, token);
+
+            // GitHub 的 assets 带 digest（sha256:xxx），AtomGit 文档无此字段。
+            // 有校验值则比对，没有则只记录实际值供人工核对，不阻断下载。
+            bool verified = false;
+            string note;
+            if (!string.IsNullOrWhiteSpace(installer.Digest)
+                && installer.Digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase))
+            {
+                string expected = installer.Digest["sha256:".Length..].Trim();
+                verified = string.Equals(expected, sha, StringComparison.OrdinalIgnoreCase);
+                note = verified
+                    ? $"SHA256 校验通过（{ShortHash(sha)}…）"
+                    : $"SHA256 校验失败：期望 {expected}，实际 {sha}";
+            }
+            else
+            {
+                note = $"源未提供校验值，实际 SHA256：{sha}";
+            }
+
+            progress?.Report(100);
+            _log.Info($"更新包下载完成：{target}；源={url}；{note}");
+            return new UpdateDownloadResult(true, target, note, verified, null);
+        }
+        catch
+        {
+            // 超时或中断会留下半截文件，删掉避免被误认为完整安装包后重试又覆盖。
+            TryDeletePartial(target);
+            throw;
+        }
+    }
+
+    private void TryDeletePartial(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
             }
         }
-
-        await file.FlushAsync(cancellationToken);
-        string sha = await ComputeSha256Async(target, cancellationToken);
-
-        // GitHub 的 assets 带 digest（sha256:xxx），AtomGit 文档无此字段。
-        // 有校验值则比对，没有则只记录实际值供人工核对，不阻断下载。
-        bool verified = false;
-        string note;
-        if (!string.IsNullOrWhiteSpace(installer.Digest)
-            && installer.Digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase))
+        catch (Exception ex)
         {
-            string expected = installer.Digest["sha256:".Length..].Trim();
-            verified = string.Equals(expected, sha, StringComparison.OrdinalIgnoreCase);
-            note = verified
-                ? $"SHA256 校验通过（{ShortHash(sha)}…）"
-                : $"SHA256 校验失败：期望 {expected}，实际 {sha}";
+            // 清理失败不能掩盖真正的下载异常，仅记录。
+            _log.Warn($"清理半成品安装包失败（{path}）：{ex.Message}");
         }
-        else
-        {
-            note = $"源未提供校验值，实际 SHA256：{sha}";
-        }
-
-        progress?.Report(100);
-        _log.Info($"更新包下载完成：{target}；源={url}；{note}");
-        return new UpdateDownloadResult(true, target, note, verified, null);
     }
 
     private async Task<(ReleaseInfo? Release, UpdateSource Source, string? Error)> FetchLatestAsync(
@@ -193,9 +231,13 @@ public sealed class UpdateService : IUpdateService
     {
         try
         {
-            using HttpResponseMessage response = await Http.GetAsync(url, cancellationToken);
+            // 检查只取元数据，15 秒足够；超时即视为该候选不可用，快速切下一个。
+            using CancellationTokenSource checkTimeout = new(TimeSpan.FromSeconds(AppConstants.UpdateCheckTimeoutSeconds));
+            using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(
+                cancellationToken, checkTimeout.Token);
+            using HttpResponseMessage response = await Http.GetAsync(url, linked.Token);
             response.EnsureSuccessStatusCode();
-            string json = await response.Content.ReadAsStringAsync(cancellationToken);
+            string json = await response.Content.ReadAsStringAsync(linked.Token);
             using JsonDocument doc = JsonDocument.Parse(json);
             ReleaseInfo? release = ParseRelease(doc.RootElement);
             return release is null
