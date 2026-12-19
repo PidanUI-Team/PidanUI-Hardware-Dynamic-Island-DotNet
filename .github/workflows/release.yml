@@ -1,0 +1,135 @@
+name: 发布安装包
+
+# 仅在 master 分支的 push 上执行；workflow_dispatch 也强制限定在 master。
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-master
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/master'
+    runs-on: windows-latest
+    steps:
+      - name: 检出仓库（含子模块）
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: 安装 .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      # ==== 版本：从 AssemblyInfo.cs 的 InformationalVersion 读取，与程序自报版本同源 ====
+      - name: 读取版本号
+        id: ver
+        shell: pwsh
+        run: |
+          $content = Get-Content DynamicIsland/AssemblyInfo.cs -Raw
+          if ($content -match 'AssemblyInformationalVersion\("([^"]+)"\)') {
+            $version = $Matches[1]
+          } else {
+            throw "未能从 AssemblyInfo.cs 读取 AssemblyInformationalVersion"
+          }
+          $prerelease = if ($version -match '-') { 'true' } else { 'false' }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "tag=v$version" >> $env:GITHUB_OUTPUT
+          "prerelease=$prerelease" >> $env:GITHUB_OUTPUT
+          Write-Host "版本：$version，预发布：$prerelease"
+
+      - name: 发布构建
+        shell: pwsh
+        run: dotnet publish DynamicIsland/DynamicIsland.csproj -c Release -r win-x64 --self-contained false -o DynamicIsland/bin/publish
+
+      # ==== 定位 Inno Setup：runner 预装优先，缺失时用 chocolatey 兜底 ====
+      - name: 定位 Inno Setup 编译器
+        id: iscc
+        shell: pwsh
+        run: |
+          $candidates = @(
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
+            "${env:ProgramFiles(x86)}\Inno Setup 7\ISCC.exe",
+            "$env:ProgramFiles\Inno Setup 7\ISCC.exe"
+          )
+          $compiler = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $compiler) {
+            choco install innosetup -y --no-progress
+            $compiler = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+          if (-not $compiler) { throw "未找到 Inno Setup 编译器 ISCC.exe" }
+          "path=$compiler" >> $env:GITHUB_OUTPUT
+          Write-Host "编译器：$compiler"
+
+      - name: 编译安装包
+        shell: pwsh
+        run: |
+          & "${{ steps.iscc.outputs.path }}" "/DMyAppVersion=${{ steps.ver.outputs.version }}" PidanUI_DynamicIsland_Installer.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup 编译失败" }
+
+      # ==== 校验与清单：SHA256 供更新模块比对，manifest 供镜像与人工核对 ====
+      - name: 生成校验清单
+        id: pkg
+        shell: pwsh
+        run: |
+          $version = "${{ steps.ver.outputs.version }}"
+          $tag = "${{ steps.ver.outputs.tag }}"
+          $exe = "artifacts/installer/PidanUI_DynamicIsland_Installer_$version.exe"
+          if (-not (Test-Path $exe)) { throw "安装包产物不存在：$exe" }
+          $sha = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          $assetName = [IO.Path]::GetFileName($exe)
+          $manifest = @{
+            version      = $version
+            tag          = $tag
+            installer    = $assetName
+            sha256       = $sha
+            size         = (Get-Item $exe).Length
+            published_at = (Get-Date).ToUniversalTime().ToString("o")
+            download_url = "https://github.com/${{ github.repository }}/releases/download/$tag/$assetName"
+          }
+          $manifest | ConvertTo-Json -Depth 4 | Set-Content artifacts/installer/manifest.json -Encoding utf8
+          "exe=$exe" >> $env:GITHUB_OUTPUT
+          "sha=$sha" >> $env:GITHUB_OUTPUT
+          Write-Host "安装包：$assetName，SHA256：$sha"
+
+      # ==== 发布：tag 已存在则补传资源，否则新建 Release ====
+      - name: 创建或更新 GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.ver.outputs.tag }}"
+          $version = "${{ steps.ver.outputs.version }}"
+          $prerelease = "${{ steps.ver.outputs.prerelease }}"
+          $files = @("${{ steps.pkg.outputs.exe }}", "artifacts/installer/manifest.json")
+          $title = "PidanUI 硬件监控灵动岛 v$version"
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag @files --clobber
+          } else {
+            $extra = if ($prerelease -eq 'true') { '--prerelease' } else { '' }
+            if ($extra) {
+              gh release create $tag @files --title $title --generate-notes --prerelease
+            } else {
+              gh release create $tag @files --title $title --generate-notes
+            }
+          }
+          if ($LASTEXITCODE -ne 0) { throw "发布 Release 失败" }
+
+      - name: 上传构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: installer-${{ steps.ver.outputs.version }}
+          path: |
+            artifacts/installer/*.exe
+            artifacts/installer/manifest.json
+          if-no-files-found: error
