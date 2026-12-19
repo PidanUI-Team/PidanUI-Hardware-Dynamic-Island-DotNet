@@ -350,6 +350,8 @@ public sealed partial class SettingsViewModel : ObservableObject
     private bool _isDownloadingUpdate;
     private int _updateProgress;
     private string? _downloadedInstaller;
+    // 最近一次成功的检查结果：下载直接复用，不再下载前重查一遍。
+    private UpdateCheckResult? _lastCheck;
 
     public string UpdateStatus
     {
@@ -399,6 +401,9 @@ public sealed partial class SettingsViewModel : ObservableObject
                 return;
             }
 
+            // 缓存带 release 的结果供下载复用；纯失败的结果不缓存，下次仍会重新检查。
+            _lastCheck = result.Release is not null ? result : null;
+
             if (result.HasUpdate)
             {
                 UpdateStatus = $"发现新版本 {result.LatestVersion}（来源 {result.Source}），可下载安装包";
@@ -436,11 +441,15 @@ public sealed partial class SettingsViewModel : ObservableObject
         IsDownloadingUpdate = true;
         UpdateProgress = 0;
         UpdateStatus = "正在下载安装包…";
+        // 新一轮下载开始就收回「打开安装包」入口：上一次的包可能已被本次替换或本次失败。
+        _downloadedInstaller = null;
+        OnPropertyChanged(nameof(HasDownloadedInstaller));
         try
         {
-            // 重新查一次，避免用户在设置面板停留期间版本已变化。
-            UpdateCheckResult check = await _update.CheckAsync().ConfigureAwait(true);
-            if (check.Error is not null || check.Release is null)
+            // 复用最近一次检查结果。下载前再查一遍有两个问题：镜像抖一下就把下载判死，
+            // 且最坏要白花 4 个候选 × 15 秒；只有从未检查成功时才现查一次。
+            UpdateCheckResult check = _lastCheck ?? await _update.CheckAsync().ConfigureAwait(true);
+            if (check.Release is null)
             {
                 UpdateStatus = $"下载失败：{check.Error ?? "未获取到版本信息"}";
                 return;
