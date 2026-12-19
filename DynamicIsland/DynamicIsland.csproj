@@ -12,7 +12,10 @@
     <AssemblyName>PidanUI_DynamicIsland</AssemblyName>
     <ApplicationIcon>Resources\island.ico</ApplicationIcon>
 	<AssemblyTitle>PidanUI 硬件监控灵动岛</AssemblyTitle>
-	<AssemblyVersion>1.1.10.0</AssemblyVersion>
+	<!-- 版本特性统一在 AssemblyInfo.cs 手写，关闭 SDK 自动生成避免重复定义 -->
+	<GenerateAssemblyVersionAttribute>false</GenerateAssemblyVersionAttribute>
+	<GenerateAssemblyFileVersionAttribute>false</GenerateAssemblyFileVersionAttribute>
+	<GenerateAssemblyInformationalVersionAttribute>false</GenerateAssemblyInformationalVersionAttribute>
 	<Company>PidanUI Team</Company>
 	<Copyright>2026 PidanUI Team</Copyright>
 	<ApplicationManifest>app.manifest</ApplicationManifest>

@@ -1,3 +1,5 @@
+using System.Reflection;
+
 namespace DynamicIsland.Models;
 
 // ==== 尺寸与交互常量 ====
@@ -39,8 +41,14 @@ public static class AppConstants
     public const int DefaultPhotoInterval = 25;
     public const double NetworkFullScale = 10 * 1024 * 1024;
 
-    /// <summary>面向用户展示的程序版本，与 AssemblyInfo 中的二进制版本分开维护。</summary>
-    public const string ProgramVersion = "1.1.10";
+    /// <summary>
+    /// 面向用户展示的程序版本，直接取自 AssemblyInfo 的 AssemblyInformationalVersion，
+    /// 与二进制版本同源，不再单独维护字符串。读取失败时回退为占位值。
+    /// </summary>
+    public static string ProgramVersion =>
+        Assembly.GetExecutingAssembly()
+            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+        ?? "unknown";
 
     public const string FeedbackUrl = "https://eggyui.mysxl.cn";
     public const string FeedbackIssueUrl = "https://github.com/PidanUI-Team/PidanUI-Hardware-Dynamic-Island-DotNet/issues/new";

@@ -1,6 +1,6 @@
 # PidanUI 硬件监控灵动岛（WPF 版）
 
-由 Python/tkinter 版 `PIDAN-UI-LINDONG-EGGY` 重写而来：.NET 10 + C# 14，双项目解决方案。当前版本为 v1.1.5（程序集版本 `1.1.5.1`，面向用户展示版本见 `AppConstants.cs`；采样模块 `MonitorModule` 为 `1.1.0.2`）。
+由 Python/tkinter 版 `PIDAN-UI-LINDONG-EGGY` 重写而来：.NET 10 + C# 14，双项目解决方案。当前版本为 v1.1.10（程序集版本 `1.1.10.0`；版本号唯一维护在 `DynamicIsland/AssemblyInfo.cs`，面向用户展示版本由 `AppConstants.ProgramVersion` 从程序集信息读取；独立的采样模块 `MonitorModule` 为 `1.1.0.2`，版本由其自身仓库维护）。
 
 ## 项目结构
 
