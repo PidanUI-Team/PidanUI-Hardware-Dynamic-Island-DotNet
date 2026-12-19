@@ -218,7 +218,7 @@
                                             IsEnabled="{Binding IsDownloadingUpdate, Converter={StaticResource InverseBooleanConverter}}" />
                                 </StackPanel>
                                 <ProgressBar Height="6" Margin="0,6,0,0" Minimum="0" Maximum="100"
-                                             Value="{Binding UpdateProgress}"
+                                             Value="{Binding UpdateProgress, Mode=OneWay}"
                                              Visibility="{Binding IsDownloadingUpdate, Converter={StaticResource BoolToVisibility}}" />
                                 <Button Content="打开下载目录" Height="28" Margin="0,8,0,0"
                                         Command="{Binding OpenDownloadFolderCommand}" />

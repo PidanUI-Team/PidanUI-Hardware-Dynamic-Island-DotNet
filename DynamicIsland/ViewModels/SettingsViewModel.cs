@@ -349,25 +349,25 @@ public sealed partial class SettingsViewModel : ObservableObject
     public string UpdateStatus
     {
         get => _updateStatus;
-        private set => SetProperty(ref _updateStatus, value);
+        set => SetProperty(ref _updateStatus, value);
     }
 
     public bool IsCheckingUpdate
     {
         get => _isCheckingUpdate;
-        private set => SetProperty(ref _isCheckingUpdate, value);
+        set => SetProperty(ref _isCheckingUpdate, value);
     }
 
     public bool IsDownloadingUpdate
     {
         get => _isDownloadingUpdate;
-        private set => SetProperty(ref _isDownloadingUpdate, value);
+        set => SetProperty(ref _isDownloadingUpdate, value);
     }
 
     public int UpdateProgress
     {
         get => _updateProgress;
-        private set => SetProperty(ref _updateProgress, value);
+        set => SetProperty(ref _updateProgress, value);
     }
 
     public bool HasDownloadedInstaller => _downloadedInstaller is not null;
