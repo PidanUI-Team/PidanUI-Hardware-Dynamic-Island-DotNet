@@ -9,7 +9,7 @@
   - 系统 API 导入均使用 `[LibraryImport]`。
 - `DynamicIsland`：WPF 应用，包含配置、自启、主题、图片背景、托盘、运行日志、错误报告服务与全部界面。
   - `Native/WindowApi.cs` 负责与窗口操作相关的系统 API 导入，统一使用 `[LibraryImport]`；程序通过 app.manifest 声明 PerMonitorV2 DPI 感知，并响应显示设置与 DPI 变化。
-  - 主胶囊为无边框逐像素透明窗，默认不置顶（可在设置或右键菜单开启「置顶灵动岛」）；设置面板为模态三页 Dialog；报告窗为非模态可缩放 Dialog。
+  - 主胶囊为无边框圆角窗，圆角由 Win32 窗口区域裁剪实现（不依赖逐像素透明），默认不置顶（可在设置或右键菜单开启「置顶灵动岛」）；设置面板为模态三页 Dialog；报告窗为非模态可缩放 Dialog。
 
 ## 构建与运行
 
@@ -85,7 +85,7 @@ dotnet publish DynamicIsland/DynamicIsland.csproj -c Release -r win-x64 --self-c
 
 本项目只提供 64 位（win-x64）版本，不面向 32 位系统。
 
-窗口必须开启 `AllowsTransparency`（配合 `WindowStyle=None` 的逐像素透明窗）：关闭后圆角边缘会露出黑色底，无法实现圆角与投影。该设置会让窗口走软件渲染，相较硬件加速有一定性能开销，但本应用只有单窗口、刷新频率 ≥1 秒，这部分开销可以接受，属于有意取舍。
+主胶囊的圆角由 Win32 窗口区域裁剪实现（`CreateRoundRectRgn` + `SetWindowRgn`），因此 `AllowsTransparency` 可关闭：配合 `WindowStyle=None` 的圆角区域裁剪，关闭后圆角仍保持不变，窗口走硬件加速，没有逐像素透明带来的软件渲染开销。窗口的透明背景由系统按区域裁剪处理，圆角外形与绘制外框对齐（外框在窗口内垂直居中，裁剪区按绘制外框的实际范围计算，避免裁掉下缘/右缘或圆角不一致）。
 
 ## 版权与免责声明
 

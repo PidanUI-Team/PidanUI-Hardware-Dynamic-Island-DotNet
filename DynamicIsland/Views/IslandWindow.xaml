@@ -4,7 +4,7 @@
         xmlns:controls="clr-namespace:DynamicIsland.Views.Controls"
         Title="PidanUI 硬件监控灵动岛"
         WindowStyle="None"
-        AllowsTransparency="True"
+        AllowsTransparency="False"
         Background="Transparent"
         Topmost="{Binding IsTopmost}"
         ShowInTaskbar="False"
