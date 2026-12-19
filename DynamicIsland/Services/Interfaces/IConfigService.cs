@@ -24,6 +24,16 @@ public interface IConfigService
     IReadOnlySet<MetricKind> EnabledMetrics { get; }
 
     bool IsMetricEnabled(MetricKind kind);
+
+    /// <summary>
+    /// 配置结构版本：来自更新版本（高于当前）时保留全部未知键、不回写版本，
+    /// 使降级到旧版程序后配置仍可安全读取。
+    /// </summary>
+    int ConfigSchemaVersion { get; }
+
+    /// <summary>升级前把当前 config.json 复制为带版本号的备份，返回备份路径；失败返回 null。</summary>
+    string? BackupForUpgrade();
+
     event EventHandler? Changed;
     void SetTheme(string theme);
     void SetPhotos(bool enabled);

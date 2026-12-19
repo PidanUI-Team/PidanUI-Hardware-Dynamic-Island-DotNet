@@ -2,6 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:services="clr-namespace:DynamicIsland.Services"
+        xmlns:converters="clr-namespace:DynamicIsland.Views.Converters"
         Title="灵动岛 · 设置"
         Width="440" Height="430"
         MinWidth="360" MinHeight="320"
@@ -15,6 +16,8 @@
     </Window.InputBindings>
 
     <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
+        <converters:InverseBooleanConverter x:Key="InverseBooleanConverter" />
         <!-- 所有设置页滚动区统一使用 TouchService，后续扩展触控行为只需改服务。 -->
         <Style TargetType="ScrollViewer" BasedOn="{StaticResource {x:Type ScrollViewer}}">
             <Setter Property="services:TouchService.EnableTouchScrolling" Value="True" />
@@ -199,6 +202,27 @@
 
                             <Button Margin="0,10,0,0" Height="30" Content="访问项目仓库"
                                     Command="{Binding OpenRepositoryCommand}" />
+
+                            <!-- ==== 在线更新：检查 / 下载安装包，安装由用户手动完成 ==== -->
+                            <StackPanel Margin="0,16,0,0">
+                                <TextBlock Text="在线更新" FontSize="11" FontWeight="SemiBold"
+                                           Foreground="{Binding Palette.Text}" Margin="0,0,0,4" />
+                                <TextBlock Text="{Binding UpdateStatus}" TextWrapping="Wrap"
+                                           Foreground="{Binding Palette.Muted}" FontSize="10" />
+                                <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                                    <Button Content="检查更新" Height="28" Margin="0,0,6,0"
+                                            Command="{Binding CheckUpdateCommand}"
+                                            IsEnabled="{Binding IsCheckingUpdate, Converter={StaticResource InverseBooleanConverter}}" />
+                                    <Button Content="下载安装包" Height="28"
+                                            Command="{Binding DownloadUpdateCommand}"
+                                            IsEnabled="{Binding IsDownloadingUpdate, Converter={StaticResource InverseBooleanConverter}}" />
+                                </StackPanel>
+                                <ProgressBar Height="6" Margin="0,6,0,0" Minimum="0" Maximum="100"
+                                             Value="{Binding UpdateProgress}"
+                                             Visibility="{Binding IsDownloadingUpdate, Converter={StaticResource BoolToVisibility}}" />
+                                <Button Content="打开下载目录" Height="28" Margin="0,8,0,0"
+                                        Command="{Binding OpenDownloadFolderCommand}" />
+                            </StackPanel>
                         </StackPanel>
                     </ScrollViewer>
                 </TabItem>
