@@ -44,7 +44,8 @@
   <ItemGroup>
     <Resource Include="Resources\avatar.png" />
     <Resource Include="Resources\gear_sticker.png" />
-    <None Update="Resources\island.ico" CopyToOutputDirectory="PreserveNewest" />
+    <!-- 托盘图标改嵌入：ApplicationIcon 编译期读源文件给 exe，与此不冲突，源文件仍需留在仓库 -->
+    <Resource Include="Resources\island.ico" />
     <None Update="app.manifest" CopyToOutputDirectory="Never" />
   </ItemGroup>
 

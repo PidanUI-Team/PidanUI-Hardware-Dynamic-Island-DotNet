@@ -62,7 +62,6 @@ Source: "{#PublishDir}\PidanUI_DynamicIsland.deps.json"; DestDir: "{app}"; Flags
 Source: "{#PublishDir}\PidanUI_DynamicIsland.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PublishDir}\PidanUI_DynamicIsland.pdb"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PublishDir}\PidanUI_DynamicIsland.runtimeconfig.json"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#PublishDir}\Resources\*"; DestDir: "{app}\Resources"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; NOTE: Don't use "Flags: ignoreversion" on any shared system files.
 
 [Icons]

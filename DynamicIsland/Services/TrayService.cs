@@ -1,4 +1,3 @@
-using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media.Imaging;
@@ -30,8 +29,10 @@ public sealed class TrayService : ITrayService
 
         try
         {
-            string iconPath = Path.Combine(AppContext.BaseDirectory, "Resources", "island.ico");
-            _icon.IconSource = new BitmapImage(new Uri(iconPath, UriKind.Absolute));
+            // 图标已作为 WPF 嵌入资源打包进程序集，用带程序集名的 pack URI 读取，
+            // 不依赖外挂 Resources 目录，也不受入口程序集解析影响。
+            _icon.IconSource = new BitmapImage(
+                new Uri("pack://application:,,,/PidanUI_DynamicIsland;component/Resources/island.ico"));
         }
         catch
         {
