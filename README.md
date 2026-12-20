@@ -4,11 +4,7 @@
 
 ## 项目结构
 
-- `MonitorModule`：纯采样类库（PDH / Win32 / WMI / WinRT / CoreAudio），零界面依赖；系统音量读 CoreAudio 的 `IAudioEndpointVolume`（`GetMasterVolumeLevelScalar` + `GetMute`，默认输出端点缓存 5 秒，随耳机插拔跟随切换；读不到时返回 `null` 让界面显示“—”，不再用 0 冒充；无音频输出端点的机器判为不可用），亮度用 `System.Management` 走 WMI（searcher 复用，异常时丢弃重建），蓝牙/Wi‑Fi 用自写的 WinRT 激活（`Native/RadioInterop`：`RoGetActivationFactory` + 裸 vtable 调用，只实现 `GetRadiosAsync → IVectorView<Radio> → Kind/State` 这条路径，不引 CsWinRT 投影；读取带 1 秒超时，COM 引用逐个释放；系统无 Radios 契约时抛 `MonitoringNotSupportedException` 交宿主禁用列；已关闭裁剪/AOT）；GPU 监控按 DXGI 物理适配器逐卡读取 PDH `GPU Engine` 利用率，不依赖 NVIDIA 驱动，也不读取温度；无有效数据时返回 `null`（界面显示“—”）。调用方式详见 [MonitorModule/README.md](https://github.com/PidanUI-Team/Hardware-Monitor-Module/blob/master/README.md)。
-  - `ISamplingService` 同时提供 `SampleUpdated` 事件、`GetSnapshot()` 与 `CollectOnce()`，三者复用唯一 `CollectCore()`；另有 `IsFrozen` / `Freeze()` / `Resume()` 冻结语义，冻结时只停后台循环并保留缓存读数，恢复时清空差分基准避免尖峰。
-  - 硬件能力探测（音频端点、亮度、无线电）只在后台采样线程上做，构造期只采一次电池以免卡住启动；之后每 30 秒重探一次，结果变化时抛 `AvailabilityChanged`，界面据此增删监控列并刷新设置置灰状态，热插拔无线网卡/音频设备无需重启。可用性是三态（未知 / 可用 / 不可用），未知按可用处理——探测失败时宁可让用户打开后看到“—”，也不把功能永久藏起来。
-  - 采集按「已启用 且 硬件可用」门控：不可用或被隐藏的指标不会每秒白跑一次；`collect` 与 `Dispose` 由采集门串行化。
-  - 系统 API 导入统一使用 `[LibraryImport]`；COM（DXGI、CoreAudio）统一走裸指针 vtable 调用，不使用内置 COM 互操作，避免运行期编组把 `riid`/接口指针按值传错导致 `E_NOINTERFACE` 或读到垃圾值；PDH 的变长缓冲也以 `byte*` 传入，native 直接写进调用方钉住的复用数组。
+- `MonitorModule`：纯采样类库（PDH / Win32 / WMI / WinRT / CoreAudio），零界面依赖；对外只暴露快照、事件与冻结接口，硬件读不到时降级为“—”并把能力缺失通知宿主，不把异常抛进界面。用法见 [MonitorModule/README.md](https://github.com/PidanUI-Team/Hardware-Monitor-Module/blob/master/README.md)，改代码前先读 [MonitorModule/AGENTS.md](https://github.com/PidanUI-Team/Hardware-Monitor-Module/blob/master/AGENTS.md)（互操作槽位、能力语义、线程与性能约定都在那里）。
 - `DynamicIsland`：WPF 应用，包含配置、自启、主题、图片背景、托盘、运行日志、错误报告服务与全部界面。
   - `Native/WindowApi.cs` 负责与窗口操作相关的系统 API 导入，统一使用 `[LibraryImport]`；程序通过 app.manifest 声明 PerMonitorV2 DPI 感知，并响应显示设置与 DPI 变化。
   - 主胶囊为无边框圆角窗，圆角由 Win32 窗口区域裁剪实现（不依赖逐像素透明），默认不置顶（可在设置或右键菜单开启「置顶灵动岛」）；设置面板为模态三页 Dialog；报告窗为非模态可缩放 Dialog。
@@ -17,7 +13,7 @@
 
 目标机需安装 **.NET 10 Desktop Runtime**（框架依赖发布）。
 
-**最低系统要求由 .NET 10 运行时决定（Windows 10 1607 及以上）**，仅支持 64 位。项目不再把下限钉在某个 Windows SDK 版本上：两个工程的目标框架都是 `net10.0-windows`（不带版本号），也不再设置 `SupportedOSPlatformVersion`，因此 apphost 不会拦截旧系统。蓝牙 / Wi‑Fi 采样不走 CsWinRT 投影，而是手写激活（见下），这也是能去掉 TFM 版本号的原因；GPU 走 DXGI，没有版本门槛。缺少的能力不靠版本号挡：监控模块在探测到系统没有 `Windows.Devices.Radios` 契约（或缺少 WinRT 激活入口）时抛 `MonitoringNotSupportedException`，界面据此禁用蓝牙 / Wi‑Fi 监控列并置灰设置项；没有对应硬件的机器同样按不可用处理。
+**最低系统要求由 .NET 10 运行时决定（Windows 10 1607 及以上）**，仅支持 64 位。项目不再把下限钉在某个 Windows SDK 版本上：两个工程的目标框架都是 `net10.0-windows`（不带版本号），也不再设置 `SupportedOSPlatformVersion`，因此 apphost 不会拦截旧系统。蓝牙 / Wi‑Fi 采样不走 CsWinRT 投影，而是手写激活，这也是能去掉 TFM 版本号的原因（实现与取舍见 [MonitorModule/AGENTS.md](https://github.com/PidanUI-Team/Hardware-Monitor-Module/blob/master/AGENTS.md) §3.3）；GPU 走 DXGI，没有版本门槛。缺少的能力不靠版本号挡：监控模块在探测到系统没有 `Windows.Devices.Radios` 契约（或缺少 WinRT 激活入口）时抛 `MonitoringNotSupportedException`，界面据此禁用蓝牙 / Wi‑Fi 监控列并置灰设置项；没有对应硬件的机器同样按不可用处理。
 
 ```bash
 dotnet build PidanUI-Hardware-Dynamic-Island-DotNet.slnx -c Release
@@ -53,7 +49,6 @@ dotnet publish DynamicIsland/DynamicIsland.csproj -c Release -r win-x64 --self-c
 - **图片背景冻结机制**：`Freeze/Resume` 按原因记录冻结状态（隐藏与禁用自动轮换可叠加），统一控制定时推进；隐藏冻结会停止轮换并作废在途解码，恢复后补解码；禁用自动轮换只停定时推进，不影响当前图、文件更新与手动切换。托盘隐藏与设置开关复用同一套状态。
 - **监控冻结语义**：`Freeze()` 只取消后台 `PeriodicTimer`，不释放 PDH 句柄、不改写缓存，因此恢复成本很低；`Resume()` 仅对“冻结前确实在运行”的实例生效，`Start()` 在冻结期间直接返回，冻结只能由 `Resume()` 解除；发布事件前经过发布临界区，保证 `Freeze()` 返回后不再派发 `SampleUpdated`。
 - **后台落盘**：日志与配置写盘由独立单线程队列按顺序执行，UI 线程只入队/序列化快照，退出时等待队列刷完，避免设置变更卡顿与刚改配置丢失；配置仍采用临时文件替换写回。
-- **PDH 解析去分配**：`MonitorModule` 的实例名解析改用 `Span`，聚合表与缓冲复用，采样不再为每一拍分配临时集合；停止/冻结/释放均把等待后台循环退出的动作放在锁外（最多等待 2 秒），避免持锁阻塞 UI 与其它调用方；切换间隔与重置时钟会先等旧循环退出再启动，避免新旧 `PeriodicTimer` 并存重复采样。
 
 ## 数据与目录
 
