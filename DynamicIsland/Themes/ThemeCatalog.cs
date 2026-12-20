@@ -9,7 +9,8 @@ namespace DynamicIsland.Themes;
 /// </summary>
 public static class ThemeCatalog
 {
-    private static readonly Dictionary<string, ThemePalette> Catalog = new(StringComparer.Ordinal)
+    private static readonly IReadOnlyDictionary<string, ThemePalette> Catalog =
+        new Dictionary<string, ThemePalette>(StringComparer.Ordinal)
     {
         ["dark"] = new ThemePalette(
             "dark", "深色",

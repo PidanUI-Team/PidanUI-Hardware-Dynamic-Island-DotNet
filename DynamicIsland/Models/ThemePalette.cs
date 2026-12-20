@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Windows.Media;
 using MonitorModule.Models;
 
@@ -64,9 +65,12 @@ public sealed class ThemePalette(
     public Brush SwitchTrack { get; } = Brushed(swTrack);
     public Brush SwitchKnob { get; } = Brushed(swKnob);
 
-    /// <summary>六列强调色，键与 MonitorModule.Models.MetricKind 对应。</summary>
+    /// <summary>
+    /// 各监控项强调色，键与 MonitorModule.Models.MetricKind 对应。
+    /// 用 FrozenDictionary 固化：主题对象一旦构造完成就不再允许增删改，避免运行期误改共享调色板。
+    /// </summary>
     public IReadOnlyDictionary<MetricKind, Brush> Accents { get; } = accents
-        .ToDictionary(pair => pair.Key, pair => (Brush)Brushed(pair.Value));
+        .ToFrozenDictionary(pair => pair.Key, pair => (Brush)Brushed(pair.Value));
 
     // 返回具体类型，避免调用方多一次 Brush 虚调用；对外属性仍保持 Brush 抽象。
     private static SolidColorBrush Brushed(string hex)
