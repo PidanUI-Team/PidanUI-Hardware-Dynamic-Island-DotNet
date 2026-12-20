@@ -16,12 +16,24 @@ public partial class IslandWindow : Window
     private readonly IslandViewModel _viewModel;
     private nint _handle;
     private bool _positioned;
+    // 窗口已关闭：此后再 Show / 改区域 / 取句柄都会抛 InvalidOperationException，必须先拦掉。
+    private bool _closed;
     // 收进托盘期间窗口区域被清空；列数/DPI 变化触发的 ApplyGeometry 不能把区域重建回来。
     private bool _collapsed;
     private double _lastWidth;
     // 当前可见高度（DIP）：DPI 变化后要按同一高度重建区域，缓存下来免去重复推算。
     private double _visibleHeight;
     private MenuItem? _photoRotateItem;
+
+    /// <summary>
+    /// 已缓存的 HWND（SourceInitialized 时取得，Closed 后归零）。
+    /// 对外一律用这个而不是 WindowInteropHelper.EnsureHandle：窗口关闭后 EnsureHandle 会抛
+    /// “关闭窗口后…也无法调用 WindowInteropHelper.EnsureHandle”，对尚未创建的窗口则会顺手 CreateWindow。
+    /// </summary>
+    public nint Handle => _handle;
+
+    /// <summary>窗口是否已关闭：关闭后不能 Show、不能改区域，也不能再当作激活目标。</summary>
+    public bool IsClosed => _closed;
 
     public IslandWindow(IslandViewModel viewModel)
     {
@@ -32,7 +44,8 @@ public partial class IslandWindow : Window
         _viewModel.PropertyChanged += OnViewModelPropertyChanged;
         _viewModel.OpenSettingsRequested += () =>
         {
-            if (!IsVisible)
+            // 关闭流程中（退出/重启）不再尝试显示，否则 Show 会抛“关闭窗口后无法设置可见性”。
+            if (!_closed && !IsVisible)
             {
                 Show();
             }
@@ -55,6 +68,11 @@ public partial class IslandWindow : Window
 
         Closed += (_, _) =>
         {
+            // 必须先置位：Closed 之后托盘点“显示灵动岛”、第二实例激活、VM 的属性通知都可能排队进来，
+            // 它们都会命中 SetCollapsedAppearance / ApplyGeometry。
+            _closed = true;
+            _handle = nint.Zero;
+
             try
             {
                 SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
@@ -101,6 +119,13 @@ public partial class IslandWindow : Window
     /// </summary>
     private void SetCollapsedAppearance(bool collapsed)
     {
+        // 窗口已关闭时任何方向都不能再动：Show() 会抛“关闭窗口后无法设置可见性”，
+        // 窗口区域/置前也只剩已销毁的句柄可写。
+        if (_closed)
+        {
+            return;
+        }
+
         _collapsed = collapsed;
         if (collapsed)
         {
@@ -123,8 +148,7 @@ public partial class IslandWindow : Window
 
         // 从托盘恢复时置前：Topmost 关闭时窗口可能被其他窗口盖住，仅恢复区域用户看不到变化。
         Activate();
-        nint handle = _handle != nint.Zero ? _handle : new WindowInteropHelper(this).EnsureHandle();
-        WindowApi.BringToFront(handle);
+        WindowApi.BringToFront(_handle);
     }
 
     /// <summary>把窗口区域设为空矩形，让整个 HWND 不可见但仍可被第二实例按句柄激活。</summary>
@@ -157,6 +181,12 @@ public partial class IslandWindow : Window
 
     private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
+        if (_closed)
+        {
+            // 关闭后主 VM 仍可能收到配置/采样通知（退出收尾期间尤甚）：不再重算几何。
+            return;
+        }
+
         if (e.PropertyName is nameof(IslandViewModel.Fit) or nameof(IslandViewModel.BaseWidth))
         {
             // 缩放（灵动岛大小）与列数变化都会让窗口以中心为基准变宽：用户把胶囊拖到屏幕边缘后再放大，
@@ -168,6 +198,11 @@ public partial class IslandWindow : Window
     /// <summary>重算几何后把窗口夹回可见虚拟屏幕区域：放大倍率、列数增减与 DPI 变化共用。</summary>
     private void ApplyGeometryAndClamp()
     {
+        if (_closed)
+        {
+            return;
+        }
+
         ApplyGeometry();
         ClampToVisibleScreen();
     }
@@ -175,6 +210,11 @@ public partial class IslandWindow : Window
     /// <summary>重新回到屏幕顶端中央；之后仍可自由拖动。</summary>
     private void ResetPosition()
     {
+        if (_closed)
+        {
+            return;
+        }
+
         _positioned = false;
         ApplyGeometry();
     }

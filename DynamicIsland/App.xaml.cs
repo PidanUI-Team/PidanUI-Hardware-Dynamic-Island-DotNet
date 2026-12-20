@@ -5,7 +5,6 @@ using System.Security.Principal;
 using System.Threading;
 using System.Windows;
 using System.Windows.Threading;
-using System.Windows.Interop;
 using DynamicIsland.Models;
 using DynamicIsland.Native;
 using DynamicIsland.Services;
@@ -115,9 +114,26 @@ public partial class App : Application
         _viewModel.ExitRequested += ExitApplication;
 
         _islandWindow = _services.GetRequiredService<IslandWindow>();
+        // 灵动岛是唯一常驻窗口：被直接关闭（Alt+F4 / 任务栏关闭）后，WPF 窗口不能再 Show，
+        // 只会剩下托盘图标和仍在监听的激活请求——那正是"幽灵 HWND + 关闭后 Show 抛异常"的来源。
+        // 因此关闭窗口即视为退出程序；退出流程自身触发的 Closed 用 _isExiting 排除。
+        _islandWindow.Closed += (_, _) =>
+        {
+            if (!_isExiting && !Dispatcher.HasShutdownStarted)
+            {
+                ExitApplication();
+            }
+        };
+
         ITrayService tray = _services.GetRequiredService<ITrayService>();
         tray.Initialize(
-            () => Dispatcher.Invoke(() => _viewModel.RestoreFromTrayCommand.Execute(null)),
+            () => Dispatcher.Invoke(() =>
+            {
+                if (!_isExiting && _islandWindow is { IsClosed: false })
+                {
+                    _viewModel.RestoreFromTrayCommand.Execute(null);
+                }
+            }),
             () => Dispatcher.Invoke(OpenSettings),
             () => Dispatcher.Invoke(ExitApplication));
 
@@ -381,7 +397,13 @@ public partial class App : Application
 
     private void ActivateMainWindow()
     {
-        if (_isExiting || _islandWindow is null || _viewModel is null)
+        // 退出流程中窗口可能已被关闭（Shutdown 会先关窗，OnExit 才置 _isExiting），
+        // 这时再 RestoreFromTray → Show 必抛“关闭窗口后无法设置可见性”，因此把四个前置条件都判上。
+        if (_isExiting
+            || Dispatcher.HasShutdownStarted
+            || _islandWindow is null
+            || _islandWindow.IsClosed
+            || _viewModel is null)
         {
             return;
         }
@@ -389,13 +411,23 @@ public partial class App : Application
         if (!_islandWindow.IsVisible || _viewModel.Collapsed)
         {
             _viewModel.RestoreFromTrayCommand.Execute(null);
-            WindowApi.BringToFront(new WindowInteropHelper(_islandWindow).EnsureHandle());
+            BringIslandToFront();
             return;
         }
 
         _islandWindow.Activate();
         _islandWindow.Focus();
-        WindowApi.BringToFront(new WindowInteropHelper(_islandWindow).EnsureHandle());
+        BringIslandToFront();
+    }
+
+    /// <summary>按已缓存的 HWND 置前：句柄为零（窗口从未创建或已关闭）时跳过，绝不 EnsureHandle 造新窗口。</summary>
+    private void BringIslandToFront()
+    {
+        nint handle = _islandWindow?.Handle ?? nint.Zero;
+        if (handle != nint.Zero)
+        {
+            WindowApi.BringToFront(handle);
+        }
     }
 
     private void StopActivationListener()
@@ -495,7 +527,7 @@ public partial class App : Application
         {
             log.Error("处理致命异常过程中再次抛出致命异常，直接退出", exception);
             _restarting = false;
-            Shutdown();
+            BeginShutdown();
             return;
         }
 
@@ -507,7 +539,7 @@ public partial class App : Application
         {
             ReleaseSamplingUnderFatal(log);
             _restarting = false;
-            Shutdown();
+            BeginShutdown();
             return;
         }
 
@@ -539,7 +571,7 @@ public partial class App : Application
         {
             log.Error("致命异常处理本身失败，直接退出", handlerFailure);
             _restarting = false;
-            Shutdown();
+            BeginShutdown();
         }
     }
 
@@ -629,14 +661,15 @@ public partial class App : Application
         }
 
         log.Info("已启动新实例，旧进程退出");
-        Shutdown();
+        BeginShutdown();
     }
 
     // ==== 设置面板 ====
     // 模态窗口只保留一个实例；重复入口（托盘/齿轮）置前，不嵌套 ShowDialog。
     private void OpenSettings()
     {
-        if (_services is null || _viewModel is null)
+        // 退出中或灵动岛已关闭时不再开面板：Owner 窗口已销毁，ShowDialog 会连带抛异常。
+        if (_services is null || _viewModel is null || _isExiting || _islandWindow is not { IsClosed: false })
         {
             return;
         }
@@ -669,7 +702,8 @@ public partial class App : Application
     {
         Dispatcher.Invoke(() =>
         {
-            if (_services is null)
+            // 退出中不再新建报告窗口：Shutdown 阶段 CreateWindow 只会留下没人关的窗口句柄。
+            if (_services is null || _isExiting || Dispatcher.HasShutdownStarted)
             {
                 return;
             }
@@ -763,8 +797,25 @@ public partial class App : Application
         _services.GetRequiredService<IErrorReportService>().Record("图片上传", exception);
     }
 
+    /// <summary>
+    /// 运行期退出的统一入口：先置退出标志，把激活监听、托盘回调与窗口回调挡在外面，再交给 WPF 关窗。
+    /// Shutdown 是"先关窗、后进 OnExit"，只依赖 OnExit 里的置位会留下一段窗口期，
+    /// 期间第二实例激活或托盘恢复仍可能对已关闭的窗口调用 Show。
+    /// </summary>
+    private void BeginShutdown()
+    {
+        _isExiting = true;
+        Shutdown();
+    }
+
     private void ExitApplication()
     {
+        if (_isExiting)
+        {
+            return;
+        }
+
+        _isExiting = true;
         _settingsWindow?.Close();
         _reportWindow?.Close();
         Shutdown();
