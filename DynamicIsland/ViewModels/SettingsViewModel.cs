@@ -46,15 +46,14 @@ public sealed partial class SettingsViewModel : ObservableObject
         _onIslandPropertyChanged = OnIslandPropertyChanged;
         _island.PropertyChanged += _onIslandPropertyChanged;
 
-        MetricOptions = MetricLabels
+        MetricOptions = [.. MetricLabels
             .Select(pair => new MetricToggleViewModel(
                 pair.Key,
                 pair.Value,
                 () => _island.IsMetricEnabled(pair.Key),
                 enabled => _island.SetMetricEnabled(pair.Key, enabled),
                 // 不可用的监控项（台式机无电池、无亮度控制、无蓝牙/无线网卡）开关置灰。
-                () => _island.IsMetricSupported(pair.Key)))
-            .ToArray();
+                () => _island.IsMetricSupported(pair.Key)))];
     }
 
     /// <summary>设置窗口关闭时调用，退订主 VM 的属性通知。</summary>
@@ -301,7 +300,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     /// 以后增减档位只改那一个数组，不会出现文案与倍率错位。
     /// </summary>
     public IReadOnlyList<string> IslandScaleLabels { get; } =
-        AppConstants.IslandScaleOptions.Select(scale => $"{scale:0.##}x").ToArray();
+        [.. AppConstants.IslandScaleOptions.Select(scale => $"{scale:0.##}x")];
 
     /// <summary>下拉用索引绑定：索引 → 倍率，避免直接绑 double 时出现格式与相等性歧义。</summary>
     public int SelectedIslandScaleIndex

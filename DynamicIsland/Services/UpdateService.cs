@@ -18,7 +18,7 @@ namespace DynamicIsland.Services;
 /// 两个源的响应字段不一致（AtomGit 的 tag/prerelease/assets 可空），统一在解析层归一。
 /// 负责检查、下载到临时目录，以及按安装器既定参数拉起静默安装；退出与重启时机由调用方决定。
 /// </summary>
-public sealed class UpdateService : IUpdateService
+public sealed class UpdateService(ILogService log) : IUpdateService
 {
     // 静态单例复用连接，避免每次检查都新建 HttpClient 造成 socket 耗尽。
     private static readonly HttpClient Http = CreateClient();
@@ -35,9 +35,6 @@ public sealed class UpdateService : IUpdateService
     private static string? _lastGoodCheckUrl;
     // 上次成功的下载链接：下载候选同样优先命中它，避免每次都从已失效的镜像开始。
     private static string? _lastGoodDownloadUrl;
-    private readonly ILogService _log;
-
-    public UpdateService(ILogService log) => _log = log;
 
     public string DownloadDirectory { get; } =
         Path.Combine(Path.GetTempPath(), "PidanUI-DynamicIsland-Updates");
@@ -119,7 +116,7 @@ public sealed class UpdateService : IUpdateService
             Arguments = AppConstants.InstallerSilentArguments,
             WorkingDirectory = Path.GetDirectoryName(installerPath) ?? DownloadDirectory,
         });
-        _log.Info($"已启动静默安装：{installerPath}");
+        log.Info($"已启动静默安装：{installerPath}");
     }
 
     /// <summary>把命中的 release 归一成检查结果：预发布不提示更新，版本号解析失败按无更新处理。</summary>
@@ -134,7 +131,7 @@ public sealed class UpdateService : IUpdateService
         Version? current = ParseVersion(AppConstants.ProgramVersion);
         Version? latest = ParseVersion(release.TagName);
         bool hasUpdate = current is not null && latest is not null && latest > current;
-        _log.Info($"更新检查：源={source}，最新={release.TagName}，当前={AppConstants.ProgramVersion}，有更新={hasUpdate}");
+        log.Info($"更新检查：源={source}，最新={release.TagName}，当前={AppConstants.ProgramVersion}，有更新={hasUpdate}");
         return new UpdateCheckResult(hasUpdate, latest, release, source, null);
     }
 
@@ -185,7 +182,7 @@ public sealed class UpdateService : IUpdateService
             // 解析不了（或刚被判定连不通）的镜像直接跳过，不发请求、不等超时。
             if (!await IsHostReachableAsync(url, cancellationToken).ConfigureAwait(false))
             {
-                _log.Warn($"下载源 {url} 域名不可达，跳过");
+                log.Warn($"下载源 {url} 域名不可达，跳过");
                 lastError ??= new HttpRequestException($"域名无法解析：{url}");
                 continue;
             }
@@ -205,11 +202,11 @@ public sealed class UpdateService : IUpdateService
                 }
                 lastError = ex;
                 MarkHostUnreachable(url, ex);
-                _log.Warn($"下载源 {url} 失败：{ex.Message}；尝试下一个候选");
+                log.Warn($"下载源 {url} 失败：{ex.Message}；尝试下一个候选");
             }
         }
 
-        _log.Error("下载更新包失败：所有候选源均不可用", lastError);
+        log.Error("下载更新包失败：所有候选源均不可用", lastError);
         return new UpdateDownloadResult(false, null, string.Empty, false, lastError?.Message ?? "所有下载源均失败");
     }
 
@@ -284,7 +281,7 @@ public sealed class UpdateService : IUpdateService
             if (!string.IsNullOrWhiteSpace(fileName)
                 && !string.Equals(fileName, installer.Name, StringComparison.OrdinalIgnoreCase))
             {
-                _log.Warn($"校验清单与安装包不匹配（{fileName} ≠ {installer.Name}），忽略清单校验值");
+                log.Warn($"校验清单与安装包不匹配（{fileName} ≠ {installer.Name}），忽略清单校验值");
                 return null;
             }
 
@@ -297,7 +294,7 @@ public sealed class UpdateService : IUpdateService
         catch (Exception ex)
         {
             // 清单读不到不影响下载本身，只是缺少校验值；自动更新会因此跳过安装。
-            _log.Warn($"读取校验清单失败：{ex.Message}");
+            log.Warn($"读取校验清单失败：{ex.Message}");
             return null;
         }
     }
@@ -327,7 +324,7 @@ public sealed class UpdateService : IUpdateService
             }
             catch (Exception ex)
             {
-                _log.Warn($"读取 {candidate} 失败：{ex.Message}");
+                log.Warn($"读取 {candidate} 失败：{ex.Message}");
             }
         }
 
@@ -488,7 +485,7 @@ public sealed class UpdateService : IUpdateService
             // 写句柄已关闭，原子替换正式路径；目标若存在同名的旧半成品会被覆盖。
             File.Move(staging, target, overwrite: true);
             progress?.Report(100);
-            _log.Info($"更新包下载完成：{target}；源={url}；{note}");
+            log.Info($"更新包下载完成：{target}；源={url}；{note}");
             return new UpdateDownloadResult(true, target, note, verified, null);
         }
         catch (OperationCanceledException) when (
@@ -548,7 +545,7 @@ public sealed class UpdateService : IUpdateService
         catch (Exception ex)
         {
             // 清理失败不能掩盖真正的下载异常，仅记录。
-            _log.Warn($"清理半成品安装包失败（{path}）：{ex.Message}");
+            log.Warn($"清理半成品安装包失败（{path}）：{ex.Message}");
         }
     }
 
@@ -562,7 +559,7 @@ public sealed class UpdateService : IUpdateService
             if (!await IsHostReachableAsync(url, cancellationToken).ConfigureAwait(false))
             {
                 string reason = $"域名无法解析：{url}";
-                _log.Warn($"更新源 {source} 跳过（{reason}）");
+                log.Warn($"更新源 {source} 跳过（{reason}）");
                 return (null, source, $"{source}：{reason}");
             }
 
@@ -588,12 +585,12 @@ public sealed class UpdateService : IUpdateService
         {
             // 只剩下 15 秒检查超时这一条路径，给出可读原因而不是裸的取消异常文案。
             string reason = $"超过 {AppConstants.UpdateCheckTimeoutSeconds} 秒未响应，已超时";
-            _log.Warn($"更新源 {source} 请求超时（{url}）");
+            log.Warn($"更新源 {source} 请求超时（{url}）");
             return (null, source, $"{source}：{reason}");
         }
         catch (Exception ex)
         {
-            _log.Warn($"更新源 {source} 请求失败（{url}）：{ex.Message}");
+            log.Warn($"更新源 {source} 请求失败（{url}）：{ex.Message}");
             return (null, source, $"{source}：{ex.Message}");
         }
     }

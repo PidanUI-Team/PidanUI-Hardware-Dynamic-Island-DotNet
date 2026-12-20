@@ -100,14 +100,13 @@ public sealed class PhotoService : IPhotoService
     /// 轮换图展示名：取文件名去掉扩展名（.png / .jpg / .jpeg），结果为空（如文件名本身是 "png.png"）时退化为显示目录索引。
     /// 顺序与目录序号一致，供「选择轮换图」菜单使用。
     /// </summary>
-    public IReadOnlyList<string> PhotoNames => _files
+    public IReadOnlyList<string> PhotoNames => [.. _files
         .Select((path, index) =>
         {
             // 必须用 GetFileNameWithoutExtension：TrimEnd(".png") 会把文件名末尾的 p/n/g/. 一并裁掉。
             string name = Path.GetFileNameWithoutExtension(path);
             return string.IsNullOrEmpty(name) ? index.ToString(CultureInfo.InvariantCulture) : name;
-        })
-        .ToArray();
+        })];
 
     /// <summary>已解码的当前图（冻结）；后台解码完成后通过 Changed 通知刷新。</summary>
     public ImageSource? CurrentImage => _currentImage;
@@ -146,10 +145,9 @@ public sealed class PhotoService : IPhotoService
         try
         {
             Directory.CreateDirectory(PhotoDirectory);
-            _files = Directory.GetFiles(PhotoDirectory)
+            _files = [.. Directory.GetFiles(PhotoDirectory)
                 .Where(IsPhotoFile)
-                .OrderBy(path => path, PhotoPathComparer)
-                .ToArray();
+                .OrderBy(path => path, PhotoPathComparer)];
         }
         catch
         {
