@@ -65,6 +65,7 @@ PidanUI-Hardware-Dynamic-Island-DotNet/
 - 版本号只改 `AssemblyInfo.cs` 三处特性，`csproj` 已关闭对应特性的自动生成（避免 CS0579）；README 里的版本单独维护。改 `nuxt.config` 之类配置需 `nuxt prepare` 那条不适用本项目，但改 `.csproj` 后要能干净构建。
 - 发布流水线 `.github/workflows/release.yml` **仅在 `master` 分支 push 触发**（`workflow_dispatch` 也强制 `if: github.ref == 'refs/heads/master'`）。从 `AssemblyInfo.cs` 提取版本 → `dotnet publish` → 注入 `/DMyAppVersion` 调用 Inno Setup → 算 SHA256 + 生成 `manifest.json` → `gh release create/edit/upload` 上传安装包与清单。
 - Release 正文取 `.github/RELEASE_NOTES.md`（`--notes-file`），标题只写版本号 tag；tag 已存在时 `upload --clobber` + `edit` 同步标题与正文，重跑 Notes 也能生效。
+- **Release Notes 只写「上一个已发布版本 → 本版本」的最终形态差异**，不要把开发过程中的中间状态带进去。对比基线是上一个已发布版本（含 rc）：只有基线里已经存在的缺陷，才允许写进「修复」段；本版本内首次引入、随后又被本版本某个提交改掉的功能，**只写它的最终实现**，不要写「修复 XXX」——否则等于宣称旧版本带着一个它从未发布过的 Bug（例如本版新增某设置项，中间提交里修过它的默认值，Notes 只描述这个设置项的最终行为）。
 - CI 选用 Inno Setup 6/7：runner 预装 6.7.1 或 choco 装 6 都**不附带** `Languages\ChineseSimplified.isl`，iss 第 46 行用 `compiler:Languages\ChineseSimplified.isl` 引用该路径，故编译前必须有「部署简体中文语言文件」步骤把简中 .isl 下载到所选编译器 Languages 目录。删该步骤 CI 会在 `[Languages]` 处中止。
 - iss 的 `AppId` 与 `DefaultDirName` 是就地覆盖升级的根基，**跨版本必须保持不变**；产物名带版本号；`CloseApplications` / `RestartApplications` 支撑静默升级（`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /FORCECLOSEAPPLICATIONS`，不传 `/NORESTARTAPPLICATIONS` 则装完拉起）。安装默认不带轮换图，`carousel` 与 `config.json` / `Logs` 属用户数据，不随升级/卸载改动。托盘图标用程序内嵌资源，**不要恢复 iss 的 `Resources` 打包行**。
 
