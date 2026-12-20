@@ -783,8 +783,21 @@ public sealed partial class IslandViewModel : ObservableObject
                         Formatting.Network(down, up, text));
                     break;
                 case MetricKind.Volume:
-                    double volume = _sampling.GetVolume();
-                    column.Update(volume, Formatting.Percent(volume, text));
+                    double? volume = _sampling.GetVolume();
+                    if (volume is null)
+                    {
+                        // 读不到（无输出端点 / COM 调用失败）：退化成占位符，不显示假的 0%。
+                        column.Update(0, "—");
+                    }
+                    else if (_sampling.GetMuted() == true)
+                    {
+                        // 静音时端点仍报告静音前的刻度，占用必须按 0 渲染，否则圆环会显示"有声音"。
+                        column.Update(0, "静音");
+                    }
+                    else
+                    {
+                        column.Update(volume.Value, Formatting.Percent(volume.Value, text));
+                    }
                     break;
                 case MetricKind.Brightness:
                     double? brightness = _sampling.GetBrightness();
