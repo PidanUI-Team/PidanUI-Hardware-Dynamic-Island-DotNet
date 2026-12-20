@@ -17,8 +17,13 @@
             <GradientStop Color="{Binding Palette.BgTop.Color}" Offset="0" />
             <GradientStop Color="{Binding Palette.BgBottom.Color}" Offset="1" />
         </LinearGradientBrush>
-        <!-- 轮换图模式下的通用暗色蒙层，避免中部读数被亮色图片淹没。 -->
-        <SolidColorBrush x:Key="PhotoDarkBrush" Color="#99000000" />
+        <!-- 轮换图模式下的通用蒙层：与 Python 版一致，用深色主题的 BG_TOP→BG_BOTTOM
+             以 0.52 → 0.66 的透明度上浅下深叠加（图片背景模式本就锁定深色主题）。
+             顶部少压一点让图片透出来，底部多压一点保证读数清晰。 -->
+        <LinearGradientBrush x:Key="PhotoDarkBrush" StartPoint="0,0" EndPoint="0,1">
+            <GradientStop Color="#85181F2A" Offset="0" />
+            <GradientStop Color="#A80C1117" Offset="1" />
+        </LinearGradientBrush>
 
         <!-- 齿轮按钮：重写模板，避免 WPF 默认 Hover 把背景刷成纯色块。 -->
         <Style x:Key="GearButtonStyle" TargetType="Button">

@@ -182,7 +182,7 @@ public static class ThemeCatalog
         // 高对比：黑白黄三色，所有监控列共用同一个黄色强调色，
         // 靠列标签区分监控项而不依赖颜色，低视力下也不会出现低对比的彩色读数。
         ["contrast"] = new ThemePalette(
-            "contrast", "高对比",
+            "contrast", "高对比度",
             "#000000", "#000000", "#FFFFFF", "#FFFFFF",
             "#333333", "#FFFFFF", "#E0E0E0", "#4D4D4D", "#000000", "#333333",
             new Dictionary<MetricKind, string>
