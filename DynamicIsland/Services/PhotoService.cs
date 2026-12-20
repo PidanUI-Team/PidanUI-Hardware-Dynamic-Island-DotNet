@@ -9,7 +9,7 @@ using DynamicIsland.Services.Interfaces;
 
 namespace DynamicIsland.Services;
 
-/// <summary>外部轮播图：按满列比例居中裁剪、1200px 宽输出 PNG，并提供交叉淡化用的当前图。</summary>
+/// <summary>外部轮播图：按满列比例居中裁剪、按最大倍率（1.5x）预留宽度的 PNG 输出，并提供交叉淡化用的当前图。</summary>
 public sealed class PhotoService : IPhotoService
 {
     private readonly IConfigService _config;

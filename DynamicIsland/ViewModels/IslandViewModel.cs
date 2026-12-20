@@ -622,7 +622,7 @@ public sealed partial class IslandViewModel : ObservableObject
         HideRequested?.Invoke();
         // 窗口看不见时没人看数值，继续采样只是白烧 CPU；冻结比 Stop/Start 便宜，且读数会定格。
         FreezeSampling("灵动岛收起为托盘图标");
-        // 窗口隐藏时同步冻结图片轮换：停止定时推进与后台解码，避免不可见时继续解 1200px PNG。
+        // 窗口隐藏时同步冻结图片轮换：停止定时推进与后台解码，避免不可见时继续解码高分背景图。
         // 已禁用自动轮换时图片轮换本就处于冻结状态，不重复叠加隐藏冻结。
         if (PhotoAutoRotation)
         {

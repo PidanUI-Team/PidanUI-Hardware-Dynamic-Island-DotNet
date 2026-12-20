@@ -294,8 +294,12 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     public bool CanChangeTheme => _island.CanChangeTheme;
 
-    /// <summary>「灵动岛大小」下拉的显示文案；顺序与 AppConstants.IslandScaleOptions 一一对应。</summary>
-    public IReadOnlyList<string> IslandScaleLabels { get; } = ["1x", "1.25x", "1.5x"];
+    /// <summary>
+    /// 「灵动岛大小」下拉的显示文案：直接由 AppConstants.IslandScaleOptions 生成，
+    /// 以后增减档位只改那一个数组，不会出现文案与倍率错位。
+    /// </summary>
+    public IReadOnlyList<string> IslandScaleLabels { get; } =
+        AppConstants.IslandScaleOptions.Select(scale => $"{scale:0.##}x").ToArray();
 
     /// <summary>下拉用索引绑定：索引 → 倍率，避免直接绑 double 时出现格式与相等性歧义。</summary>
     public int SelectedIslandScaleIndex

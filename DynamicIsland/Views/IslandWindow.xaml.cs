@@ -159,8 +159,17 @@ public partial class IslandWindow : Window
     {
         if (e.PropertyName is nameof(IslandViewModel.Fit) or nameof(IslandViewModel.BaseWidth))
         {
-            Dispatcher.InvokeAsync(ApplyGeometry);
+            // 缩放（灵动岛大小）与列数变化都会让窗口以中心为基准变宽：用户把胶囊拖到屏幕边缘后再放大，
+            // 两侧会各扩出 1/2 增量而越出屏幕，因此几何重算后统一夹回可见区域。
+            Dispatcher.InvokeAsync(ApplyGeometryAndClamp);
         }
+    }
+
+    /// <summary>重算几何后把窗口夹回可见虚拟屏幕区域：放大倍率、列数增减与 DPI 变化共用。</summary>
+    private void ApplyGeometryAndClamp()
+    {
+        ApplyGeometry();
+        ClampToVisibleScreen();
     }
 
     /// <summary>重新回到屏幕顶端中央；之后仍可自由拖动。</summary>
@@ -192,10 +201,18 @@ public partial class IslandWindow : Window
     private void HandleDisplaySettingsChanged()
     {
         _viewModel.RefreshScreenMetrics();
+        ApplyGeometryAndClamp();
+    }
 
+    /// <summary>
+    /// 把窗口位置夹回可见虚拟屏幕区域：窗口完全落在可见区域外（例如所在副屏被拔掉）时回到主屏顶部中央，
+    /// 否则按可见范围收紧 Left/Top。缩放或列数变化后也要调用，否则放大后的窗口会越出屏幕边缘。
+    /// </summary>
+    private void ClampToVisibleScreen()
+    {
+        // 未定位时刚由 ApplyGeometry 居中摆放，不需要再夹。
         if (!_positioned)
         {
-            ApplyGeometry();
             return;
         }
 
@@ -218,7 +235,6 @@ public partial class IslandWindow : Window
 
         Left = Math.Min(Math.Max(Left, left), Math.Max(left, right - width));
         Top = Math.Min(Math.Max(Top, top), Math.Max(top, bottom - height));
-        ApplyGeometry();
     }
 
     private void ApplyGeometry()
