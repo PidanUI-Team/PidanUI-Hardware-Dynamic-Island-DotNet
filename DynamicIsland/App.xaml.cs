@@ -139,6 +139,12 @@ public partial class App : Application
 
         _services.GetRequiredService<ISamplingService>().Start();
         _islandWindow.Show();
+
+        // 界面已经可见后再做后台检查：自动更新失败（离线、镜像抖动）只写日志，不打扰启动。
+        if (_services.GetRequiredService<IConfigService>().AutoUpdate)
+        {
+            _ = AutoUpdateAsync();
+        }
     }
 
     protected override void OnExit(ExitEventArgs e)
@@ -176,7 +182,122 @@ public partial class App : Application
         base.OnExit(e);
     }
 
+    // ==== 自动更新 ====
+    /// <summary>
+    /// 启动后的后台自动更新：检查 → 下载 → 校验 → 静默安装 → 退出，安装器装完自行拉起新版本。
+    /// 全程不弹窗：离线、镜像抖动、校验失败都只写日志，下次启动再试。
+    /// </summary>
+    private async Task AutoUpdateAsync()
+    {
+        if (_services is null)
+        {
+            return;
+        }
+
+        ILogService log = _services.GetRequiredService<ILogService>();
+        IConfigService config = _services.GetRequiredService<IConfigService>();
+        IUpdateService update = _services.GetRequiredService<IUpdateService>();
+
+        // 调试时绝不自动装包：会把调试会话连同正在调试的程序一起静默替换掉。
+        if (Debugger.IsAttached)
+        {
+            log.Info("自动更新：检测到调试器，跳过");
+            return;
+        }
+
+        // 便携版 / 构建输出目录不在安装器登记的位置：自动覆盖安装只会在 Program Files 旁边
+        // 多出一份副本，旧副本仍被开机自启指向，形成双实例。这类运行方式留给用户手动装包。
+        if (!IsRunningFromInstallDirectory())
+        {
+            log.Info("自动更新：当前不是安装版目录，跳过（便携版请手动运行安装包）");
+            return;
+        }
+
+        // 总预算覆盖「检查 4 个候选 + 下载换源」的最坏情况，超时即放弃本次，不影响本次运行。
+        using CancellationTokenSource cts = new(TimeSpan.FromMinutes(10));
+        try
+        {
+            UpdateCheckResult check = await update.CheckAsync(config.UpdateSource, cts.Token).ConfigureAwait(false);
+            if (!check.HasUpdate || check.Release is null)
+            {
+                log.Info(check.Error is null ? "自动更新：已是最新版本" : $"自动更新：检查失败（{check.Error}）");
+                return;
+            }
+
+            log.Info($"自动更新：发现新版本 {check.LatestVersion}（来源 {check.Source}）");
+            UpdateDownloadResult result = await update.DownloadAsync(check.Release, null, cts.Token)
+                .ConfigureAwait(false);
+            if (!result.Success || result.InstallerPath is null)
+            {
+                log.Warn($"自动更新：下载失败（{result.Error}）");
+                return;
+            }
+
+            // 无人值守安装只接受校验通过的包：发布未提供摘要时无法排除镜像投毒，
+            // 宁可保留安装包等用户在设置页手动确认，也不静默执行来源不明的二进制。
+            if (!result.ChecksumVerified)
+            {
+                log.Warn($"自动更新：安装包无可用摘要，跳过自动安装（{result.ChecksumNote}）");
+                return;
+            }
+
+            await Dispatcher.InvokeAsync(() =>
+            {
+                if (_isExiting)
+                {
+                    return;
+                }
+
+                try
+                {
+                    update.StartInstaller(result.InstallerPath);
+                    log.Info("自动更新：已启动静默安装，程序退出");
+                    ExitApplication();
+                }
+                catch (Exception ex)
+                {
+                    // 启动安装器失败不能让灵动岛退出：用户还在用当前版本。
+                    log.Warn($"自动更新：启动安装程序失败（{ex.Message}）");
+                }
+            });
+        }
+        catch (OperationCanceledException)
+        {
+            log.Info("自动更新：检查或下载超时，放弃本次自动更新");
+        }
+        catch (Exception ex)
+        {
+            log.Warn($"自动更新：后台流程异常（{ex.Message}）");
+        }
+    }
+
     // ==== 权限与提权 ====
+    /// <summary>
+    /// 判断当前是否跑在安装器登记的目录里：安装器（PrivilegesRequired=lowest）把 InstallLocation
+    /// 写在当前用户卸载项下。键缺失或路径不符即视为便携版，自动更新不覆盖安装。
+    /// </summary>
+    private static bool IsRunningFromInstallDirectory()
+    {
+        try
+        {
+            using Microsoft.Win32.RegistryKey? key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(
+                @"Software\Microsoft\Windows\CurrentVersion\Uninstall\{F5C2E0D2-DBF1-4C09-889B-FDC233C12774}_is1");
+            if (key?.GetValue("InstallLocation") is not string location || location.Length == 0)
+            {
+                return false;
+            }
+
+            string installed = Path.TrimEndingDirectorySeparator(Path.GetFullPath(location));
+            string current = Path.TrimEndingDirectorySeparator(Path.GetFullPath(AppContext.BaseDirectory));
+            return string.Equals(installed, current, StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            // 注册表被策略限制时按便携版处理，宁可少装一次也不误覆盖。
+            return false;
+        }
+    }
+
     private static bool IsAdministrator()
     {
         using WindowsIdentity identity = WindowsIdentity.GetCurrent();
@@ -685,6 +806,9 @@ public partial class App : Application
         SettingsViewModel viewModel = _services.GetRequiredService<SettingsViewModel>();
         SettingsWindow window = new(viewModel) { Owner = _islandWindow };
         _settingsWindow = window;
+        // 安装器已拉起后必须退出：新旧进程同时占用单实例互斥体会让新版本起不来。
+        // 延后一拍再退，让「安装程序已启动」这行状态先画出来，也避免在命令执行栈里关掉自己的对话框。
+        viewModel.UpdateInstallStarted += () => Dispatcher.BeginInvoke(ExitApplication);
         window.Closed += (_, _) =>
         {
             // 面板是临时 VM，关闭时必须退订主 VM，否则每次打开都会泄漏一个事件处理器。

@@ -157,6 +157,18 @@ public sealed class ConfigService : IConfigService, IDisposable
     // 默认询问用户：静默重启会吞掉"出了什么问题"的信号，只在用户明确选择后才用。
     public bool SilentRestart => ReadBool("silent_restart") ?? false;
 
+    // 默认自动：保持「GitHub 优先、失败回退 AtomGit」，用户显式指定源时才收窄链路。
+    public UpdateSourcePreference UpdateSource =>
+        ReadString("update_source")?.ToLowerInvariant() switch
+        {
+            "github" => UpdateSourcePreference.GitHub,
+            "atomgit" => UpdateSourcePreference.AtomGit,
+            _ => UpdateSourcePreference.Auto,
+        };
+
+    // 默认关闭：自动更新会静默替换正在运行的程序，必须由用户主动开启。
+    public bool AutoUpdate => ReadBool("auto_update") ?? false;
+
     // 默认 -1：在全部 GPU 中取最大占用率。 corrupt / 越界值都回落到该口径。
     public int SelectedGpuIndex
     {
@@ -304,6 +316,33 @@ public sealed class ConfigService : IConfigService, IDisposable
         }
 
         _root["silent_restart"] = enabled;
+        SaveAndNotify();
+    }
+
+    public void SetUpdateSource(UpdateSourcePreference source)
+    {
+        if (UpdateSource == source)
+        {
+            return;
+        }
+
+        _root["update_source"] = source switch
+        {
+            UpdateSourcePreference.GitHub => "github",
+            UpdateSourcePreference.AtomGit => "atomgit",
+            _ => "auto",
+        };
+        SaveAndNotify();
+    }
+
+    public void SetAutoUpdate(bool enabled)
+    {
+        if (AutoUpdate == enabled)
+        {
+            return;
+        }
+
+        _root["auto_update"] = enabled;
         SaveAndNotify();
     }
 

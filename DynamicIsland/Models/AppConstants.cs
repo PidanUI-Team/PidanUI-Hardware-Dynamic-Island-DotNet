@@ -103,6 +103,21 @@ public static class AppConstants
     /// </summary>
     public const int UpdateDownloadStallTimeoutSeconds = 20;
 
+    /// <summary>更新源下拉的档位顺序；界面文案与配置读写都由这一处派生，避免下标错位。</summary>
+    public static readonly UpdateSourcePreference[] UpdateSourceOptions =
+    [
+        UpdateSourcePreference.Auto,
+        UpdateSourcePreference.GitHub,
+        UpdateSourcePreference.AtomGit,
+    ];
+
+    /// <summary>
+    /// Inno Setup 静默升级参数，与安装脚本注释（PidanUI_DynamicIsland_Installer.iss）保持一致。
+    /// 特意不传 /NORESTARTAPPLICATIONS：安装器装完会自行拉起新版本，本程序随后退出即可。
+    /// </summary>
+    public const string InstallerSilentArguments =
+        "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /FORCECLOSEAPPLICATIONS";
+
     public const string FeedbackUrl = "https://eggyui.mysxl.cn";
     public const string FeedbackIssueUrl = "https://github.com/PidanUI-Team/PidanUI-Hardware-Dynamic-Island-DotNet/issues/new";
     public const string RepositoryUrl = "https://github.com/PidanUI-Team/PidanUI-Hardware-Dynamic-Island-DotNet";

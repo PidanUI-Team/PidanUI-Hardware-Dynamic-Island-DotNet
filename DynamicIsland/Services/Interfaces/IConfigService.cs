@@ -1,3 +1,4 @@
+using DynamicIsland.Models;
 using MonitorModule.Models;
 
 namespace DynamicIsland.Services.Interfaces;
@@ -15,6 +16,12 @@ public interface IConfigService
 
     /// <summary>遇到无法恢复的错误时是否直接重启，不再询问用户；默认关闭。</summary>
     bool SilentRestart { get; }
+
+    /// <summary>更新源偏好：自动（GitHub 优先、失败回退 AtomGit）/ 仅 GitHub / 仅 AtomGit；缺省自动。</summary>
+    UpdateSourcePreference UpdateSource { get; }
+
+    /// <summary>启动时自动检查并静默安装更新；默认关闭，避免未经用户同意替换正在运行的程序。</summary>
+    bool AutoUpdate { get; }
 
     /// <summary>灵动岛整体大小倍率（1 / 1.25 / 1.5）；缺省 1x，非法值回落到 1x。</summary>
     double IslandScale { get; }
@@ -49,6 +56,8 @@ public interface IConfigService
     void SetRefreshInterval(int seconds);
     void SetTopmost(bool enabled);
     void SetSilentRestart(bool enabled);
+    void SetUpdateSource(UpdateSourcePreference source);
+    void SetAutoUpdate(bool enabled);
     void SetIslandScale(double scale);
     void SetSelectedGpuIndex(int index);
     void SetMetricEnabled(MetricKind kind, bool enabled);

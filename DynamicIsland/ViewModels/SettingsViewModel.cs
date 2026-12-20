@@ -30,13 +30,15 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     private readonly IslandViewModel _island;
     private readonly IUpdateService _update;
+    private readonly IConfigService _config;
     private readonly ILogService _log;
     private readonly PropertyChangedEventHandler _onIslandPropertyChanged;
 
-    public SettingsViewModel(IslandViewModel island, IUpdateService update, ILogService log)
+    public SettingsViewModel(IslandViewModel island, IUpdateService update, IConfigService config, ILogService log)
     {
         _island = island;
         _update = update;
+        _config = config;
         _log = log;
         // ==== 共享状态同步 ====
         // 面板与主窗共用 IslandViewModel，后台采样或右键操作后必须通知面板刷新。
@@ -375,13 +377,20 @@ public sealed partial class SettingsViewModel : ObservableObject
     private string _updateStatus = "尚未检查更新";
     private bool _isCheckingUpdate;
     private bool _isDownloadingUpdate;
+    private bool _isInstallingUpdate;
     private int _updateProgress;
     private string? _downloadedInstaller;
+    // 已下载安装包对应的 tag：只有与最近一次检查命中同一个版本时才允许复用，
+    // 否则检查到 v1.2.2 却静默安装了残留的 v1.2.1 安装包。
+    private string? _downloadedReleaseTag;
     // 最近一次成功的检查结果：下载直接复用，不再下载前重查一遍。
     private UpdateCheckResult? _lastCheck;
     // 检查与下载各自的取消源：关闭设置窗时一并取消，避免后台还在跑十几秒的网络请求。
     private CancellationTokenSource? _checkCts;
     private CancellationTokenSource? _downloadCts;
+
+    /// <summary>安装程序已拉起：主程序需要退出并释放单实例互斥体，等安装器装完自行拉起新版本。</summary>
+    public event Action? UpdateInstallStarted;
 
     /// <summary>窗口关闭时调用：取消仍在进行的检查与下载。</summary>
     public void CancelPendingOperations()
@@ -399,13 +408,37 @@ public sealed partial class SettingsViewModel : ObservableObject
     public bool IsCheckingUpdate
     {
         get => _isCheckingUpdate;
-        set => SetProperty(ref _isCheckingUpdate, value);
+        set
+        {
+            if (SetProperty(ref _isCheckingUpdate, value))
+            {
+                NotifyUpdateAvailability();
+            }
+        }
     }
 
     public bool IsDownloadingUpdate
     {
         get => _isDownloadingUpdate;
-        set => SetProperty(ref _isDownloadingUpdate, value);
+        set
+        {
+            if (SetProperty(ref _isDownloadingUpdate, value))
+            {
+                NotifyUpdateAvailability();
+            }
+        }
+    }
+
+    public bool IsInstallingUpdate
+    {
+        get => _isInstallingUpdate;
+        set
+        {
+            if (SetProperty(ref _isInstallingUpdate, value))
+            {
+                NotifyUpdateAvailability();
+            }
+        }
     }
 
     public int UpdateProgress
@@ -414,10 +447,57 @@ public sealed partial class SettingsViewModel : ObservableObject
         set => SetProperty(ref _updateProgress, value);
     }
 
-    public bool HasDownloadedInstaller => _downloadedInstaller is not null;
+    /// <summary>检查 / 下载 / 安装任一进行中时锁住更新源下拉与各入口，避免并发改写同一批安装包。</summary>
+    public bool IsUpdateBusy => IsCheckingUpdate || IsDownloadingUpdate || IsInstallingUpdate;
+
+    /// <summary>「立即更新」入口：已检查到新版本且没有其他更新操作在跑。</summary>
+    public bool CanInstallUpdate => _lastCheck is { HasUpdate: true } && !IsUpdateBusy;
+
+    /// <summary>进度条只在真正传输字节的阶段显示；纯检查阶段显示空进度条会让人以为卡住了。</summary>
+    public bool ShowUpdateProgress => IsDownloadingUpdate || IsInstallingUpdate;
+
+    /// <summary>更新源下拉文案；顺序必须与 AppConstants.UpdateSourceOptions 一致。</summary>
+    public IReadOnlyList<string> UpdateSourceLabels { get; } = ["自动（GitHub 优先）", "GitHub", "AtomGit 镜像"];
+
+    public int SelectedUpdateSourceIndex
+    {
+        get
+        {
+            int index = Array.IndexOf(AppConstants.UpdateSourceOptions, _config.UpdateSource);
+            return index < 0 ? 0 : index;
+        }
+        set
+        {
+            if (value >= 0 && value < AppConstants.UpdateSourceOptions.Length)
+            {
+                _config.SetUpdateSource(AppConstants.UpdateSourceOptions[value]);
+            }
+        }
+    }
+
+    /// <summary>启动时自动检查版本、下载并通过静默安装完成升级（会重启灵动岛）。</summary>
+    public bool AutoUpdate
+    {
+        get => _config.AutoUpdate;
+        set
+        {
+            if (value != _config.AutoUpdate)
+            {
+                _config.SetAutoUpdate(value);
+                OnPropertyChanged();
+            }
+        }
+    }
+
+    private void NotifyUpdateAvailability()
+    {
+        OnPropertyChanged(nameof(IsUpdateBusy));
+        OnPropertyChanged(nameof(CanInstallUpdate));
+        OnPropertyChanged(nameof(ShowUpdateProgress));
+    }
 
     /// <summary>
-    /// 检查更新：仅查询版本，不自动下载、不安装。两个源都失败时把错误呈现在状态里。
+    /// 检查更新：仅查询版本，不自动下载、不安装。所选链路全部失败时把错误呈现在状态里。
     /// </summary>
     [RelayCommand]
     private async Task CheckUpdateAsync()
@@ -434,9 +514,11 @@ public sealed partial class SettingsViewModel : ObservableObject
         _checkCts = cts;
         try
         {
-            UpdateCheckResult result = await _update.CheckAsync(cts.Token).ConfigureAwait(true);
+            UpdateCheckResult result = await _update.CheckAsync(_config.UpdateSource, cts.Token).ConfigureAwait(true);
             if (result.Error is not null)
             {
+                // 检查失败不能再留着上一轮的结果：否则「立即更新」会拿旧版本继续可用，误导用户。
+                _lastCheck = null;
                 UpdateStatus = $"检查失败：{result.Error}";
                 return;
             }
@@ -446,7 +528,7 @@ public sealed partial class SettingsViewModel : ObservableObject
 
             if (result.HasUpdate)
             {
-                UpdateStatus = $"发现新版本 {result.LatestVersion}（来源 {result.Source}），可下载安装包";
+                UpdateStatus = $"发现新版本 {result.LatestVersion}（来源 {result.Source}），可下载安装包或直接更新";
             }
             else
             {
@@ -473,17 +555,18 @@ public sealed partial class SettingsViewModel : ObservableObject
                 _checkCts = null;
             }
             IsCheckingUpdate = false;
+            NotifyUpdateAvailability();
         }
     }
 
     /// <summary>
     /// 下载当前检查到的最新版本安装包到临时目录。只落盘、不执行安装，
-    /// 下载完成后给出路径与 SHA256 说明，由用户自行运行安装包完成升级。
+    /// 下载完成后可用「立即更新」自动安装，也可手动运行安装包。
     /// </summary>
     [RelayCommand]
     private async Task DownloadUpdateAsync()
     {
-        if (IsDownloadingUpdate)
+        if (IsUpdateBusy)
         {
             return;
         }
@@ -491,34 +574,24 @@ public sealed partial class SettingsViewModel : ObservableObject
         IsDownloadingUpdate = true;
         UpdateProgress = 0;
         UpdateStatus = "正在下载安装包…";
-        // 新一轮下载开始就收回「打开安装包」入口：上一次的包可能已被本次替换或本次失败。
+        // 新一轮下载开始就收回已下载入口：上一次的包可能已被本次替换或本次失败。
         _downloadedInstaller = null;
-        OnPropertyChanged(nameof(HasDownloadedInstaller));
+        _downloadedReleaseTag = null;
         using CancellationTokenSource cts = new();
         _downloadCts = cts;
         try
         {
             // 复用最近一次检查结果。下载前再查一遍有两个问题：镜像抖一下就把下载判死，
             // 且最坏要白花 4 个候选 × 15 秒；只有从未检查成功时才现查一次。
-            UpdateCheckResult check = _lastCheck ?? await _update.CheckAsync(cts.Token).ConfigureAwait(true);
+            UpdateCheckResult check = _lastCheck
+                ?? await _update.CheckAsync(_config.UpdateSource, cts.Token).ConfigureAwait(true);
             if (check.Release is null)
             {
                 UpdateStatus = $"下载失败：{check.Error ?? "未获取到版本信息"}";
                 return;
             }
 
-            Progress<int> progress = new(value => UpdateProgress = value);
-            UpdateDownloadResult result = await _update.DownloadAsync(check.Release, progress, cts.Token)
-                .ConfigureAwait(true);
-            if (!result.Success)
-            {
-                UpdateStatus = $"下载失败：{result.Error}";
-                return;
-            }
-
-            _downloadedInstaller = result.InstallerPath;
-            OnPropertyChanged(nameof(HasDownloadedInstaller));
-            UpdateStatus = $"已下载到：{result.InstallerPath}；{result.ChecksumNote}（请手动运行安装包完成升级）";
+            await EnsureInstallerAsync(check, cts.Token).ConfigureAwait(true);
         }
         catch (OperationCanceledException)
         {
@@ -537,6 +610,90 @@ public sealed partial class SettingsViewModel : ObservableObject
             }
             IsDownloadingUpdate = false;
         }
+    }
+
+    /// <summary>
+    /// 立即更新：复用已下载的安装包或现下载，然后以静默参数拉起安装器并通知主程序退出。
+    /// 安装器装完会自动拉起新版本，因此这里不做进程重启。
+    /// </summary>
+    [RelayCommand]
+    private async Task InstallUpdateAsync()
+    {
+        if (!CanInstallUpdate || _lastCheck is null || IsDownloadingUpdate || IsInstallingUpdate)
+        {
+            return;
+        }
+
+        IsInstallingUpdate = true;
+        UpdateStatus = "正在准备更新…";
+        using CancellationTokenSource cts = new();
+        _downloadCts = cts;
+        try
+        {
+            string? installer = await EnsureInstallerAsync(_lastCheck, cts.Token).ConfigureAwait(true);
+            if (installer is null)
+            {
+                return;
+            }
+
+            _update.StartInstaller(installer);
+            UpdateStatus = "安装程序已启动，灵动岛即将退出并完成升级…";
+            UpdateInstallStarted?.Invoke();
+        }
+        catch (OperationCanceledException)
+        {
+            UpdateStatus = "已取消更新";
+        }
+        catch (Exception ex)
+        {
+            _log.Error("启动更新安装失败", ex);
+            UpdateStatus = $"安装失败：{ex.Message}";
+        }
+        finally
+        {
+            if (ReferenceEquals(_downloadCts, cts))
+            {
+                _downloadCts = null;
+            }
+            IsInstallingUpdate = false;
+        }
+    }
+
+    /// <summary>
+    /// 取到可执行的安装包路径：同版本已下载且文件仍在时直接复用，否则重新下载。
+    /// 失败时已写好状态文案并返回 null，调用方只需中止。
+    /// </summary>
+    private async Task<string?> EnsureInstallerAsync(UpdateCheckResult check, CancellationToken cancellationToken)
+    {
+        if (check.Release is null)
+        {
+            UpdateStatus = $"更新失败：{check.Error ?? "未获取到版本信息"}";
+            return null;
+        }
+
+        if (_downloadedInstaller is not null
+            && string.Equals(_downloadedReleaseTag, check.Release.TagName, StringComparison.Ordinal)
+            && File.Exists(_downloadedInstaller))
+        {
+            UpdateStatus = $"已下载：{_downloadedInstaller}（可直接「立即更新」）";
+            return _downloadedInstaller;
+        }
+
+        UpdateProgress = 0;
+        UpdateStatus = "正在下载安装包…";
+        Progress<int> progress = new(value => UpdateProgress = value);
+        UpdateDownloadResult result = await _update.DownloadAsync(check.Release, progress, cancellationToken)
+            .ConfigureAwait(true);
+        if (!result.Success || result.InstallerPath is null)
+        {
+            UpdateStatus = $"下载失败：{result.Error}";
+            return null;
+        }
+
+        _downloadedInstaller = result.InstallerPath;
+        _downloadedReleaseTag = check.Release.TagName;
+        UpdateStatus = $"已下载到：{result.InstallerPath}；{result.ChecksumNote}";
+        return result.InstallerPath;
     }
 
     /// <summary>在资源管理器中打开下载目录，方便用户找到安装包。</summary>

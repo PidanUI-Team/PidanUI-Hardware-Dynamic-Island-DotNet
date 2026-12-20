@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Net;
@@ -13,9 +14,9 @@ using DynamicIsland.Services.Interfaces;
 namespace DynamicIsland.Services;
 
 /// <summary>
-/// 在线更新服务：GitHub latest 为主源，失败自动回退 AtomGit 镜像。
+/// 在线更新服务：默认 GitHub latest 为主源、失败回退 AtomGit 镜像，也可只走用户指定的单一源。
 /// 两个源的响应字段不一致（AtomGit 的 tag/prerelease/assets 可空），统一在解析层归一。
-/// 只负责检查与下载到临时目录，安装环节留给打包侧和用户手动触发。
+/// 负责检查、下载到临时目录，以及按安装器既定参数拉起静默安装；退出与重启时机由调用方决定。
 /// </summary>
 public sealed class UpdateService : IUpdateService
 {
@@ -26,6 +27,9 @@ public sealed class UpdateService : IUpdateService
     // "不知道这样的主机"（HttpRequestException）——这是调试器输出窗口里反复出现的那类异常。
     private static readonly ConcurrentDictionary<string, DateTimeOffset> DnsFailures = new();
     private static readonly TimeSpan DnsFailureTtl = TimeSpan.FromMinutes(10);
+
+    // 下载写的是同一个临时文件；自动更新与手动下载并发时必须排队，否则后到者会撞上 FileShare.None。
+    private static readonly SemaphoreSlim DownloadGate = new(1, 1);
 
     // 上次成功的检查链接：优先复用命中的源，减少 successive 检查对失败镜像的重复尝试。
     private static string? _lastGoodCheckUrl;
@@ -49,28 +53,72 @@ public sealed class UpdateService : IUpdateService
         return client;
     }
 
-    public async Task<UpdateCheckResult> CheckAsync(CancellationToken cancellationToken = default)
+    public async Task<UpdateCheckResult> CheckAsync(
+        UpdateSourcePreference preference = UpdateSourcePreference.Auto,
+        CancellationToken cancellationToken = default)
     {
-        // GitHub 主源同样走代理：v4 → v6 → 原始直链，任一命中即停；全部失败再回退 AtomGit。
-        // 上次成功的源提到队首，且先按 DNS 可达性过滤，避免对本机解析不了的镜像（如 v6）
-        // 发起注定失败的 HTTP 请求——那正是调试器里 HttpRequestException / TaskCanceledException 的来源。
-        IReadOnlyList<string> candidates = PreferLastGood(
-            BuildUrlCandidates(AppConstants.GitHubLatestReleaseUrl), _lastGoodCheckUrl);
-        (ReleaseInfo? release, UpdateSource source, string? error) =
-            await FetchFirstSuccessAsync(candidates, UpdateSource.GitHub, cancellationToken);
-
-        // 主源失败不直接判失败：GitHub 超时/限流时 AtomGit 镜像通常仍可用。
-        if (release is null)
+        string? githubError = null;
+        if (preference is UpdateSourcePreference.Auto or UpdateSourcePreference.GitHub)
         {
-            (release, source, error) = await FetchLatestAsync(
-                AppConstants.AtomGitLatestReleaseUrl, UpdateSource.AtomGit, cancellationToken);
+            // GitHub 主源同样走代理：v4 → v6 → 原始直链，任一命中即停。
+            // 上次成功的源提到队首，且先按 DNS 可达性过滤，避免对本机解析不了的镜像（如 v6）
+            // 发起注定失败的 HTTP 请求——那正是调试器里 HttpRequestException / TaskCanceledException 的来源。
+            IReadOnlyList<string> candidates = PreferLastGood(
+                BuildUrlCandidates(AppConstants.GitHubLatestReleaseUrl), _lastGoodCheckUrl);
+            (ReleaseInfo? release, UpdateSource source, string? error) =
+                await FetchFirstSuccessAsync(candidates, UpdateSource.GitHub, cancellationToken)
+                    .ConfigureAwait(false);
+            if (release is not null)
+            {
+                return BuildCheckResult(release, source);
+            }
+
+            githubError = error;
+            // 用户指定只走 GitHub 时不再回退：否则「选了 GitHub 却拿到 AtomGit 的包」会让人误判链路。
+            if (preference == UpdateSourcePreference.GitHub)
+            {
+                return new UpdateCheckResult(
+                    false, null, null, UpdateSource.GitHub, githubError ?? "未获取到版本信息");
+            }
         }
 
-        if (release is null)
+        // 自动链路：主源失败不直接判失败，GitHub 超时/限流时 AtomGit 镜像通常仍可用。
+        (ReleaseInfo? fallback, UpdateSource fallbackSource, string? fallbackError) =
+            await FetchLatestAsync(AppConstants.AtomGitLatestReleaseUrl, UpdateSource.AtomGit, cancellationToken)
+                .ConfigureAwait(false);
+        if (fallback is null)
         {
-            return new UpdateCheckResult(false, null, null, source, error ?? "未获取到版本信息");
+            // 自动链路把两个源的原因都带上，便于用户判断是限流还是镜像也不可用。
+            string reason = githubError is null
+                ? fallbackError ?? "未获取到版本信息"
+                : $"{githubError}；{fallbackError ?? "AtomGit 未获取到版本信息"}";
+            return new UpdateCheckResult(false, null, null, UpdateSource.AtomGit, reason);
         }
 
+        return BuildCheckResult(fallback, fallbackSource);
+    }
+
+    public void StartInstaller(string installerPath)
+    {
+        if (string.IsNullOrWhiteSpace(installerPath) || !File.Exists(installerPath))
+        {
+            throw new FileNotFoundException("安装包不存在，无法启动更新", installerPath);
+        }
+
+        // 参数与安装脚本注释一致：静默覆盖安装并关闭占用文件的旧进程；
+        // 不传 /NORESTARTAPPLICATIONS，安装器装完会自行拉起新版本。
+        Process.Start(new ProcessStartInfo(installerPath)
+        {
+            UseShellExecute = true,
+            Arguments = AppConstants.InstallerSilentArguments,
+            WorkingDirectory = Path.GetDirectoryName(installerPath) ?? DownloadDirectory,
+        });
+        _log.Info($"已启动静默安装：{installerPath}");
+    }
+
+    /// <summary>把命中的 release 归一成检查结果：预发布不提示更新，版本号解析失败按无更新处理。</summary>
+    private UpdateCheckResult BuildCheckResult(ReleaseInfo release, UpdateSource source)
+    {
         // 预发布不参与自动更新提示，避免把 rc 当成正式版推送。
         if (release.Prerelease)
         {
@@ -88,6 +136,24 @@ public sealed class UpdateService : IUpdateService
         ReleaseInfo release,
         IProgress<int>? progress = null,
         CancellationToken cancellationToken = default)
+    {
+        // 启动自动更新与设置页手动下载可能同时发生：两者写同一个目标文件，
+        // 并发会互相抢句柄（FileShare.None）并把对方判成源故障。串行化后后来的那次直接复用/覆盖同一个包。
+        await DownloadGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await DownloadCoreAsync(release, progress, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            DownloadGate.Release();
+        }
+    }
+
+    private async Task<UpdateDownloadResult> DownloadCoreAsync(
+        ReleaseInfo release,
+        IProgress<int>? progress,
+        CancellationToken cancellationToken)
     {
         ReleaseAsset? installer = PickInstaller(release.Assets);
         if (installer is null)
