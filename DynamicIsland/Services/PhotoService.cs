@@ -9,7 +9,7 @@ using DynamicIsland.Services.Interfaces;
 
 namespace DynamicIsland.Services;
 
-/// <summary>外部轮播图：按满列比例居中裁剪、按最大倍率（1.5x）预留宽度的 PNG 输出，并提供交叉淡化用的当前图。</summary>
+/// <summary>外部轮播图：按满列比例居中裁剪、按最大倍率（1.5x）预留宽度输出（默认 JPEG，也支持 PNG），并提供交叉淡化用的当前图。</summary>
 public sealed class PhotoService : IPhotoService
 {
     private readonly IConfigService _config;
@@ -44,8 +44,9 @@ public sealed class PhotoService : IPhotoService
         _ => FreezeReason.AutoRotation,
     };
 
-    // 文件排序：纯数字文件名按数值比较，保证 100.png 排在 99.png 之后而不是按字符串落到 10.png 与 11.png 之间；
-    // 其余文件名（用户自行放入的）仍按 Ordinal 排序。
+    // 文件排序：纯数字文件名按数值比较，保证 100.jpg 排在 99.png 之后而不是按字符串落到 10 与 11 之间；
+    // 其余文件名（用户自行放入的）仍按 Ordinal 排序。数值相同时（01.jpg 与 01.png 并存）按全路径决定次序，
+    // 避免依赖枚举顺序导致菜单项顺序飘忽。
     private static readonly IComparer<string> PhotoPathComparer = Comparer<string>.Create(ComparePhotoPath);
 
     private static int ComparePhotoPath(string left, string right)
@@ -54,13 +55,17 @@ public sealed class PhotoService : IPhotoService
         string rightName = Path.GetFileNameWithoutExtension(right);
         bool leftNumeric = int.TryParse(leftName, NumberStyles.None, CultureInfo.InvariantCulture, out int leftIndex);
         bool rightNumeric = int.TryParse(rightName, NumberStyles.None, CultureInfo.InvariantCulture, out int rightIndex);
-        if (leftNumeric && rightNumeric)
+        if (leftNumeric && rightNumeric && leftIndex != rightIndex)
         {
             return leftIndex.CompareTo(rightIndex);
         }
 
         return StringComparer.Ordinal.Compare(left, right);
     }
+
+    /// <summary>按扩展名判断是否轮换图：png 与 jpg/jpeg 两种类型都算。</summary>
+    private static bool IsPhotoFile(string path)
+        => AppConstants.PhotoExtensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase);
 
     // ==== 构造 ====
     // 定时器回调必须在构造期绑定为实例方法：字段初始化器不能引用实例方法，
@@ -92,7 +97,7 @@ public sealed class PhotoService : IPhotoService
     public int CurrentIndex => HasPhotos ? _index : -1;
 
     /// <summary>
-    /// 轮换图展示名：取文件名去掉末尾 .png，结果为空（如文件名本身是 "png.png"）时退化为显示目录索引。
+    /// 轮换图展示名：取文件名去掉扩展名（.png / .jpg / .jpeg），结果为空（如文件名本身是 "png.png"）时退化为显示目录索引。
     /// 顺序与目录序号一致，供「选择轮换图」菜单使用。
     /// </summary>
     public IReadOnlyList<string> PhotoNames => _files
@@ -113,17 +118,7 @@ public sealed class PhotoService : IPhotoService
     {
         bool wasEnabled = Enabled;
         EnsureWatcher();
-        try
-        {
-            Directory.CreateDirectory(PhotoDirectory);
-            _files = Directory.GetFiles(PhotoDirectory, "*.png")
-                .OrderBy(path => path, PhotoPathComparer)
-                .ToArray();
-        }
-        catch
-        {
-            _files = [];
-        }
+        ReloadFiles();
 
         if (_files.Length == 0)
         {
@@ -145,6 +140,23 @@ public sealed class PhotoService : IPhotoService
         }
     }
 
+    /// <summary>重扫目录：png 与 jpg/jpeg 一并收录，按与菜单一致的顺序排好。</summary>
+    private void ReloadFiles()
+    {
+        try
+        {
+            Directory.CreateDirectory(PhotoDirectory);
+            _files = Directory.GetFiles(PhotoDirectory)
+                .Where(IsPhotoFile)
+                .OrderBy(path => path, PhotoPathComparer)
+                .ToArray();
+        }
+        catch
+        {
+            _files = [];
+        }
+    }
+
     /// <summary>
     /// 重新扫描轮换图目录，使程序外对图片的重命名/增删能被感知。
     /// 文件名列表变化时「选择轮换图」菜单才能拿到真实存在的路径；
@@ -156,17 +168,7 @@ public sealed class PhotoService : IPhotoService
         string? previousCurrent = HasPhotos && _index < _files.Length ? _files[_index] : null;
         bool wasEnabled = Enabled;
 
-        try
-        {
-            Directory.CreateDirectory(PhotoDirectory);
-            _files = Directory.GetFiles(PhotoDirectory, "*.png")
-                .OrderBy(path => path, PhotoPathComparer)
-                .ToArray();
-        }
-        catch
-        {
-            _files = [];
-        }
+        ReloadFiles();
 
         if (_files.Length == 0)
         {
@@ -213,7 +215,8 @@ public sealed class PhotoService : IPhotoService
         try
         {
             Directory.CreateDirectory(PhotoDirectory);
-            FileSystemWatcher watcher = new(PhotoDirectory, "*.png")
+            // 过滤器只能用单个模式，而目录里现在 png/jpg 并存：统一监视全部文件，在回调里按扩展名筛掉无关写入。
+            FileSystemWatcher watcher = new(PhotoDirectory, "*")
             {
                 NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite,
             };
@@ -232,6 +235,16 @@ public sealed class PhotoService : IPhotoService
 
     private void OnFolderChanged(object sender, FileSystemEventArgs e)
     {
+        // 只关心轮换图：目录里其他文件（缩略图缓存、编辑器临时文件）不触发重扫。
+        // 改名要同时看新旧路径，否则 png 被改名成 txt 时会留下已失效的菜单项。
+        bool relevant = e is RenamedEventArgs renamed
+            ? IsPhotoFile(renamed.FullPath) || IsPhotoFile(renamed.OldFullPath)
+            : IsPhotoFile(e.FullPath);
+        if (!relevant)
+        {
+            return;
+        }
+
         // FileSystemWatcher 回调在后台线程，切回 UI 线程做防抖合并；
         // _uploading 只在 UI 线程的防抖回调里读取，避免跨线程访问。
         _dispatcher.InvokeAsync(() =>
@@ -401,18 +414,15 @@ public sealed class PhotoService : IPhotoService
         try
         {
             // 先扫一次目录确定起始编号，上传过程中递增，避免每张图都重扫目录。
-            int index = 1;
-            while (File.Exists(Path.Combine(PhotoDirectory, $"{index:D2}.png")))
-            {
-                index++;
-            }
+            // 编号要在所有支持的扩展名之间查重：否则 01.png 与 01.jpg 会撞号、菜单里出现两个同名项。
+            int index = NextFreeIndex(1);
 
             foreach (string file in files)
             {
                 try
                 {
-                    string target = Path.Combine(PhotoDirectory, $"{index:D2}.png");
-                    index++;
+                    string target = Path.Combine(PhotoDirectory, $"{index:D2}{AppConstants.PhotoSaveExtension}");
+                    index = NextFreeIndex(index + 1);
                     await Task.Run(() => CropAndSave(file, target));
                     saved++;
                 }
@@ -433,6 +443,7 @@ public sealed class PhotoService : IPhotoService
 
     // ==== 裁剪 ====
     // 按面板实际宽高比裁剪并等比缩放：面板贴图时既不拉伸也不被 UniformToFill 二次裁切。
+    // 输出格式跟随目标文件扩展名：默认走 JPEG（体积小），仍保留 PNG 分支供改回无损时使用。
     private static void CropAndSave(string source, string target)
     {
         BitmapImage bitmap = new();
@@ -469,10 +480,40 @@ public sealed class PhotoService : IPhotoService
         TransformedBitmap scaled = new(cropped, new ScaleTransform(
             (double)outputWidth / cropWidth, (double)outputHeight / cropHeight));
 
-        PngBitmapEncoder encoder = new();
-        encoder.Frames.Add(BitmapFrame.Create(scaled));
+        BitmapSource image = scaled;
+        BitmapEncoder encoder;
+        if (string.Equals(Path.GetExtension(target), ".png", StringComparison.OrdinalIgnoreCase))
+        {
+            encoder = new PngBitmapEncoder();
+        }
+        else
+        {
+            // JPEG 没有 alpha 通道：先降到 Bgr24，避免源图带透明区域时边缘被编码成灰边或黑块。
+            FormatConvertedBitmap opaque = new(scaled, PixelFormats.Bgr24, null, 0);
+            opaque.Freeze();
+            image = opaque;
+            encoder = new JpegBitmapEncoder { QualityLevel = AppConstants.PhotoJpegQuality };
+        }
+
+        encoder.Frames.Add(BitmapFrame.Create(image));
         using FileStream stream = File.Create(target);
         encoder.Save(stream);
+    }
+
+    /// <summary>
+    /// 找下一个未被占用的编号：在所有支持的扩展名（.png / .jpg / .jpeg）之间查重，
+    /// 保证同一序号不会同时存在 01.png 与 01.jpg，菜单里也就不会出现两个同名项。
+    /// </summary>
+    private int NextFreeIndex(int start)
+    {
+        int index = Math.Max(1, start);
+        while (AppConstants.PhotoExtensions.Any(
+                   extension => File.Exists(Path.Combine(PhotoDirectory, $"{index:D2}{extension}"))))
+        {
+            index++;
+        }
+
+        return index;
     }
 
     // ==== 异步解码 ====

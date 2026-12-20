@@ -128,6 +128,20 @@ public static class AppConstants
     public const string ConfigFile = "config.json";
     public const string PhotoFolder = "carousel";
 
+    /// <summary>
+    /// 轮换图支持的扩展名：PNG 与 JPEG 两种类型并存，目录扫描、文件监视与人工放入的图都按这一份清单判断。
+    /// </summary>
+    public static readonly string[] PhotoExtensions = [".png", ".jpg", ".jpeg"];
+
+    /// <summary>
+    /// 上传后的保存扩展名，默认 JPEG：同一张满列背景图用 JPEG 只有 PNG 的几分之一，
+    /// 而面板贴图不需要透明度（源图带 alpha 时会先降到不透明再编码）。改这一个常量即可切回 PNG。
+    /// </summary>
+    public const string PhotoSaveExtension = ".jpg";
+
+    /// <summary>JPEG 输出质量：92 在 1800px 宽下几乎看不出损失，体积又明显小于 PNG。</summary>
+    public const int PhotoJpegQuality = 92;
+
     // ==== 配置结构版本与回滚 ====
     /// <summary>
     /// config.json 的结构版本。低于此值按版本顺序迁移；高于此值（来自更新版本）时
