@@ -20,6 +20,12 @@ public static class AppConstants
     public const double FitMax = 1.40;
     public const double FitMaxPercent = 0.92;
 
+    /// <summary>设置里「灵动岛大小」的可选倍率：在屏宽自适应算出的 Fit 之上再乘，整条等比缩放。</summary>
+    public static readonly double[] IslandScaleOptions = [1.0, 1.25, 1.5];
+
+    /// <summary>缺省 1x：不改变既有观感，只有用户主动选过倍率才放大。</summary>
+    public const double DefaultIslandScale = 1.0;
+
     public const double PhotoFadeMs = 320;
 
     /// <summary>监控列数上限：界面最多同时显示 6 列，新增可选列不突破该上限。</summary>
@@ -34,8 +40,16 @@ public static class AppConstants
     /// <summary>轮换图面板相对灵动岛外框的内缩：OuterBorder.Padding(1.4) + InnerBorder.BorderThickness(0.6)。</summary>
     public const double PhotoPanelInset = 2;
 
-    /// <summary>轮换图输出宽度；高度按面板宽高比换算，保证贴进面板后既不变形也不被二次裁切。</summary>
-    public const double PhotoOutputWidth = 1200;
+    /// <summary>
+    /// 轮换图输出宽度：按最大倍率（1.5x）预留分辨率，放大后仍是缩小贴图而不是拉伸像素。
+    /// 宽高比只由 <see cref="PhotoPanelAspect"/> 决定，与倍率无关。
+    /// </summary>
+    public static double PhotoOutputWidth => BasePhotoOutputWidth * MaxIslandScale;
+
+    private const double BasePhotoOutputWidth = 1200;
+
+    /// <summary>可选倍率里的最大值：轮换图裁剪分辨率按它留余量。</summary>
+    public static double MaxIslandScale => IslandScaleOptions[^1];
 
     /// <summary>
     /// 轮换图面板的宽高比：固定按满列 6 列计算，不随监控项开关或是否带电池变化

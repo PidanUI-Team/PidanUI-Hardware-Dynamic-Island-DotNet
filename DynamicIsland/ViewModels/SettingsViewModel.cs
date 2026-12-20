@@ -69,6 +69,9 @@ public sealed partial class SettingsViewModel : ObservableObject
             case nameof(IslandViewModel.RefreshSeconds):
                 OnPropertyChanged(nameof(RefreshIndex));
                 break;
+            case nameof(IslandViewModel.IslandScale):
+                OnPropertyChanged(nameof(SelectedIslandScaleIndex));
+                break;
             case nameof(IslandViewModel.PhotoIntervalSeconds):
                 OnPropertyChanged(nameof(PhotoIntervalText));
                 break;
@@ -290,6 +293,26 @@ public sealed partial class SettingsViewModel : ObservableObject
     }
 
     public bool CanChangeTheme => _island.CanChangeTheme;
+
+    /// <summary>「灵动岛大小」下拉的显示文案；顺序与 AppConstants.IslandScaleOptions 一一对应。</summary>
+    public IReadOnlyList<string> IslandScaleLabels { get; } = ["1x", "1.25x", "1.5x"];
+
+    /// <summary>下拉用索引绑定：索引 → 倍率，避免直接绑 double 时出现格式与相等性歧义。</summary>
+    public int SelectedIslandScaleIndex
+    {
+        get
+        {
+            int index = Array.IndexOf(AppConstants.IslandScaleOptions, _island.IslandScale);
+            return index < 0 ? 0 : index;
+        }
+        set
+        {
+            if (value >= 0 && value < AppConstants.IslandScaleOptions.Length)
+            {
+                _island.SetIslandScaleCommand.Execute(AppConstants.IslandScaleOptions[value]);
+            }
+        }
+    }
 
     public bool AutoStart
     {

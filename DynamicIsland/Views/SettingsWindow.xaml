@@ -136,6 +136,16 @@
                             <Button Margin="0,10,0,0" Height="30" Content="上传背景图…"
                                     Command="{Binding UploadPhotosCommand}" />
 
+                            <StackPanel Margin="0,12,0,0">
+                                <TextBlock Text="灵动岛大小" FontSize="11" Foreground="{Binding Palette.Muted}" />
+                                <ComboBox Margin="0,4,0,0" Height="28"
+                                          ItemsSource="{Binding IslandScaleLabels}"
+                                          SelectedIndex="{Binding SelectedIslandScaleIndex, Mode=TwoWay}" />
+                                <TextBlock Text="整条等比缩放（文字、圆环与背景图一起），超过屏宽 92% 会被自动夹住"
+                                           FontSize="10" Foreground="{Binding Palette.Muted}"
+                                           TextWrapping="Wrap" Margin="0,3,0,0" />
+                            </StackPanel>
+
                             <Separator Margin="0,14,0,10" Background="{Binding Palette.CardStroke}" />
 
                             <Button Height="30" Content="收起为托盘图标"

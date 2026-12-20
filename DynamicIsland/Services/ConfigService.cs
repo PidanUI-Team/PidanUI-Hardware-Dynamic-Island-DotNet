@@ -286,6 +286,16 @@ public sealed class ConfigService : IConfigService, IDisposable
         SaveAndNotify();
     }
 
+    // 缺省 1x：只有用户在下拉里选过倍率才放大；超出三档的脏值一律按 1x 处理，避免把界面撑出屏幕。
+    public double IslandScale
+    {
+        get
+        {
+            double value = ReadDouble("island_scale") ?? AppConstants.DefaultIslandScale;
+            return AppConstants.IslandScaleOptions.Contains(value) ? value : AppConstants.DefaultIslandScale;
+        }
+    }
+
     public void SetSilentRestart(bool enabled)
     {
         if (SilentRestart == enabled)
@@ -294,6 +304,18 @@ public sealed class ConfigService : IConfigService, IDisposable
         }
 
         _root["silent_restart"] = enabled;
+        SaveAndNotify();
+    }
+
+    public void SetIslandScale(double scale)
+    {
+        // 只接受下拉里存在的档位：手工改配置写进 1.37 这种值不会落盘，读回也按 1x 处理。
+        if (!AppConstants.IslandScaleOptions.Contains(scale) || IslandScale == scale)
+        {
+            return;
+        }
+
+        _root["island_scale"] = scale;
         SaveAndNotify();
     }
 
@@ -368,6 +390,12 @@ public sealed class ConfigService : IConfigService, IDisposable
     private int? ReadInt(string key)
         => _root.TryGetPropertyValue(key, out JsonNode? node) && node is JsonValue value
            && value.TryGetValue<int>(out int result)
+            ? result
+            : null;
+
+    private double? ReadDouble(string key)
+        => _root.TryGetPropertyValue(key, out JsonNode? node) && node is JsonValue value
+           && value.TryGetValue<double>(out double result)
             ? result
             : null;
 

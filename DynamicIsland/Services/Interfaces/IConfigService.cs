@@ -16,6 +16,9 @@ public interface IConfigService
     /// <summary>遇到无法恢复的错误时是否直接重启，不再询问用户；默认关闭。</summary>
     bool SilentRestart { get; }
 
+    /// <summary>灵动岛整体大小倍率（1 / 1.25 / 1.5）；缺省 1x，非法值回落到 1x。</summary>
+    double IslandScale { get; }
+
     /// <summary>当前显示占用率的 GPU 索引；-1 表示在全部 GPU 中取最大值（默认口径）。</summary>
     int SelectedGpuIndex { get; }
     string ConfigPath { get; }
@@ -46,6 +49,7 @@ public interface IConfigService
     void SetRefreshInterval(int seconds);
     void SetTopmost(bool enabled);
     void SetSilentRestart(bool enabled);
+    void SetIslandScale(double scale);
     void SetSelectedGpuIndex(int index);
     void SetMetricEnabled(MetricKind kind, bool enabled);
 }

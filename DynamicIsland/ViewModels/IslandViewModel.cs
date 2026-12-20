@@ -28,6 +28,8 @@ public sealed partial class IslandViewModel : ObservableObject
     private readonly IDeviceInfoService _deviceInfo;
     private bool _isTopmost;
     private bool _silentRestart;
+    // 上次生效的灵动岛倍率：配置变更时据此判断是否需要重算 Fit。
+    private double _islandScale;
     private IReadOnlySet<MetricKind> _enabledMetrics;
     // 规范化写回配置会同步触发 OnConfigChanged：用标志挡住递归写回，只保留一次收敛。
     private bool _normalizingMetrics;
@@ -59,6 +61,7 @@ public sealed partial class IslandViewModel : ObservableObject
         _deviceInfo = deviceInfo;
         _isTopmost = config.Topmost;
         _silentRestart = config.SilentRestart;
+        _islandScale = config.IslandScale;
         // 配置里的索引可能超出当前机器实际 GPU 数（换机 / 手工改配置），越界时回落到"全部取最大"。
         int storedGpuIndex = config.SelectedGpuIndex;
         selectedGpuIndex = storedGpuIndex < _deviceInfo.GpuNames.Count ? storedGpuIndex : -1;
@@ -198,6 +201,20 @@ public sealed partial class IslandViewModel : ObservableObject
 
     /// <summary>监控项是否参与采集与显示。</summary>
     public bool IsMetricEnabled(MetricKind kind) => _enabledMetrics.Contains(kind);
+
+    /// <summary>当前生效的灵动岛大小倍率，供设置面板下拉回显。</summary>
+    public double IslandScale => _config.IslandScale;
+
+    /// <summary>
+    /// 灵动岛整体大小倍率（1 / 1.25 / 1.5）。写配置后由 OnConfigChanged 统一重算 Fit，
+    /// 窗口尺寸、圆环、文字与背景图随同一条 LayoutTransform 等比缩放。
+    /// </summary>
+    [RelayCommand]
+    private void SetIslandScale(double scale)
+    {
+        _config.SetIslandScale(scale);
+        _log.Info($"灵动岛大小调整为 {scale:0.##}x");
+    }
 
     /// <summary>列键到指标枚举的唯一映射：建列与规范化共用，避免两处各写一份 switch。</summary>
     private static readonly Dictionary<string, MetricKind> ColumnKindByKey = new(StringComparer.Ordinal)
@@ -929,6 +946,15 @@ public sealed partial class IslandViewModel : ObservableObject
             SilentRestart = _config.SilentRestart;
         }
 
+        // 灵动岛大小改变：只重算 Fit，窗口尺寸、圆环、文字与背景图一起等比缩放，列集合不动。
+        double configuredScale = _config.IslandScale;
+        if (Math.Abs(configuredScale - _islandScale) > 1e-9)
+        {
+            _islandScale = configuredScale;
+            OnPropertyChanged(nameof(IslandScale));
+            UpdateScale();
+        }
+
         int configuredGpu = _config.SelectedGpuIndex;
         if (SelectedGpuIndex != configuredGpu
             && configuredGpu < _deviceInfo.GpuNames.Count)
@@ -993,8 +1019,9 @@ public sealed partial class IslandViewModel : ObservableObject
     private void UpdateScale()
     {
         // 缩放基准固定按满列 6 列计算（不再区分有无电池）：轮换图裁剪与整体比例不随列数变化。
+        // 用户倍率在基准之上相乘，1x 时与旧行为完全一致。
         double referenceWidth = AppConstants.FullStripWidth;
-        _scale.Refresh(referenceWidth);
+        _scale.Refresh(referenceWidth, _config.IslandScale);
         Fit = _scale.Fit;
 
         UpdateWidth();
