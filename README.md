@@ -4,7 +4,7 @@
 
 ## 项目结构
 
-- `MonitorModule`：纯采样类库（PDH / Win32 / WMI / WinRT / CoreAudio），零界面依赖；系统音量读 CoreAudio 的 `IAudioEndpointVolume`（`GetMasterVolumeLevelScalar` + `GetMute`，默认输出端点缓存 5 秒，随耳机插拔跟随切换；读不到时返回 `null` 让界面显示“—”，不再用 0 冒充；无音频输出端点的机器判为不可用），亮度用 `System.Management` 走 WMI（searcher 复用，异常时丢弃重建），蓝牙/Wi‑Fi 用 WinRT 无线电投影（读取带 1 秒超时，读到的 `Radio` 对象逐个释放，避免 RCW 堆积；已关闭裁剪/AOT）；GPU 监控按 DXGI 物理适配器逐卡读取 PDH `GPU Engine` 利用率，不依赖 NVIDIA 驱动，也不读取温度；无有效数据时返回 `null`（界面显示“—”）。调用方式详见 [MonitorModule/README.md](https://github.com/PidanUI-Team/Hardware-Monitor-Module/blob/master/README.md)。
+- `MonitorModule`：纯采样类库（PDH / Win32 / WMI / WinRT / CoreAudio），零界面依赖；系统音量读 CoreAudio 的 `IAudioEndpointVolume`（`GetMasterVolumeLevelScalar` + `GetMute`，默认输出端点缓存 5 秒，随耳机插拔跟随切换；读不到时返回 `null` 让界面显示“—”，不再用 0 冒充；无音频输出端点的机器判为不可用），亮度用 `System.Management` 走 WMI（searcher 复用，异常时丢弃重建），蓝牙/Wi‑Fi 用自写的 WinRT 激活（`Native/RadioInterop`：`RoGetActivationFactory` + 裸 vtable 调用，只实现 `GetRadiosAsync → IVectorView<Radio> → Kind/State` 这条路径，不引 CsWinRT 投影；读取带 1 秒超时，COM 引用逐个释放；系统无 Radios 契约时抛 `MonitoringNotSupportedException` 交宿主禁用列；已关闭裁剪/AOT）；GPU 监控按 DXGI 物理适配器逐卡读取 PDH `GPU Engine` 利用率，不依赖 NVIDIA 驱动，也不读取温度；无有效数据时返回 `null`（界面显示“—”）。调用方式详见 [MonitorModule/README.md](https://github.com/PidanUI-Team/Hardware-Monitor-Module/blob/master/README.md)。
   - `ISamplingService` 同时提供 `SampleUpdated` 事件、`GetSnapshot()` 与 `CollectOnce()`，三者复用唯一 `CollectCore()`；另有 `IsFrozen` / `Freeze()` / `Resume()` 冻结语义，冻结时只停后台循环并保留缓存读数，恢复时清空差分基准避免尖峰。
   - 硬件能力探测（音频端点、亮度、无线电）只在后台采样线程上做，构造期只采一次电池以免卡住启动；之后每 30 秒重探一次，结果变化时抛 `AvailabilityChanged`，界面据此增删监控列并刷新设置置灰状态，热插拔无线网卡/音频设备无需重启。可用性是三态（未知 / 可用 / 不可用），未知按可用处理——探测失败时宁可让用户打开后看到“—”，也不把功能永久藏起来。
   - 采集按「已启用 且 硬件可用」门控：不可用或被隐藏的指标不会每秒白跑一次；`collect` 与 `Dispose` 由采集门串行化。
@@ -17,7 +17,7 @@
 
 目标机需安装 **.NET 10 Desktop Runtime**（框架依赖发布）。
 
-**最低系统要求为 Windows 10 2004（内部版本 19041）**，仅支持 64 位。这个下限不是随手写的：蓝牙 / Wi-Fi 采样走 WinRT 投影、GPU 采样走 DXGI，两者都需要 19041 及以上的系统 API，因此两个工程的目标框架都是 `net10.0-windows10.0.19041.0`，并显式固定 `SupportedOSPlatformVersion` 为 `10.0.19041.0`、在 `app.manifest` 中声明同一档 `supportedOS`。低于该版本的系统会在启动时被运行时直接拒绝（不会进到主窗口），手动复制到旧系统上运行不属于支持范围。
+**最低系统要求由 .NET 10 运行时决定（Windows 10 1607 及以上）**，仅支持 64 位。项目不再把下限钉在某个 Windows SDK 版本上：两个工程的目标框架都是 `net10.0-windows`（不带版本号），也不再设置 `SupportedOSPlatformVersion`，因此 apphost 不会拦截旧系统。蓝牙 / Wi‑Fi 采样不走 CsWinRT 投影，而是手写激活（见下），这也是能去掉 TFM 版本号的原因；GPU 走 DXGI，没有版本门槛。缺少的能力不靠版本号挡：监控模块在探测到系统没有 `Windows.Devices.Radios` 契约（或缺少 WinRT 激活入口）时抛 `MonitoringNotSupportedException`，界面据此禁用蓝牙 / Wi‑Fi 监控列并置灰设置项；没有对应硬件的机器同样按不可用处理。
 
 ```bash
 dotnet build PidanUI-Hardware-Dynamic-Island-DotNet.slnx -c Release
