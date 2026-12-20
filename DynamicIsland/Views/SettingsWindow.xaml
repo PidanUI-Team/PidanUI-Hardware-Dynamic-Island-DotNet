@@ -226,11 +226,17 @@
                                           ItemsSource="{Binding UpdateSourceLabels}"
                                           SelectedIndex="{Binding SelectedUpdateSourceIndex, Mode=TwoWay}"
                                           IsEnabled="{Binding IsUpdateBusy, Converter={StaticResource InverseBooleanConverter}}" />
+                                <TextBlock Text="自动：GitHub 优先，失败回退 AtomGit 镜像"
+                                           FontSize="10" Foreground="{Binding Palette.Muted}"
+                                           TextWrapping="Wrap" Margin="0,3,0,0" />
 
                                 <CheckBox Margin="0,8,0,0" Content="启动时自动更新"
                                           IsChecked="{Binding AutoUpdate}"
                                           Foreground="{Binding Palette.Text}"
                                           ToolTip="启动后自动检查、下载并静默安装；安装包校验通过才会安装。安装完成会自动重启灵动岛" />
+                                <TextBlock Text="仅安装版在下次启动时生效；便携版请手动运行安装包"
+                                           FontSize="10" Foreground="{Binding Palette.Muted}"
+                                           TextWrapping="Wrap" Margin="0,3,0,0" />
 
                                 <Grid Margin="0,8,0,0">
                                     <Grid.ColumnDefinitions>

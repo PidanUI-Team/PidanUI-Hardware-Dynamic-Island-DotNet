@@ -105,6 +105,12 @@ public sealed class UpdateService : IUpdateService
             throw new FileNotFoundException("安装包不存在，无法启动更新", installerPath);
         }
 
+        // 静默参数是 Inno Setup 专用；msi 走同一串参数只会失败并留下未完成的升级，明确拒绝。
+        if (!installerPath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException("当前只支持 exe 安装包，msi 请手动安装");
+        }
+
         // 参数与安装脚本注释一致：静默覆盖安装并关闭占用文件的旧进程；
         // 不传 /NORESTARTAPPLICATIONS，安装器装完会自行拉起新版本。
         Process.Start(new ProcessStartInfo(installerPath)
@@ -161,6 +167,10 @@ public sealed class UpdateService : IUpdateService
             return new UpdateDownloadResult(false, null, string.Empty, false, "发布中没有找到安装包附件（exe/msi）");
         }
 
+        // 期望的 SHA256 在换源前解析一次：GitHub 附件自带 digest，AtomGit 没有，
+        // 回退读发布里的 manifest.json（流水线写入 installer/sha256），否则镜像源永远拿不到可校验的包。
+        string? expectedSha = await ResolveExpectedShaAsync(release, installer, cancellationToken).ConfigureAwait(false);
+
         // 下载候选按优先级排列：GitHub 源先走 v4 镜像，再 v6 镜像，最后回退原始直链；
         // 非 GitHub 源（AtomGit）本就是国内可达节点，只有一个原始链接。
         // 与检查路径一致：上次成功的源提到队首，且先按域名可达性过滤 ——
@@ -182,7 +192,7 @@ public sealed class UpdateService : IUpdateService
 
             try
             {
-                UpdateDownloadResult result = await DownloadFromAsync(url, installer, monotonic, cancellationToken);
+                UpdateDownloadResult result = await DownloadFromAsync(url, installer, expectedSha, monotonic, cancellationToken);
                 Volatile.Write(ref _lastGoodDownloadUrl, url);
                 return result;
             }
@@ -229,6 +239,99 @@ public sealed class UpdateService : IUpdateService
         List<string> reordered = [lastGood];
         reordered.AddRange(candidates.Where(u => !string.Equals(u, lastGood, StringComparison.Ordinal)));
         return reordered;
+    }
+
+    /// <summary>
+    /// 解析本次下载期望的 SHA256：优先用附件自带的 digest（GitHub），缺失时读发布里的 manifest.json
+    /// （流水线写入 installer/sha256）。拿不到返回 null，调用方按「源未提供校验值」处理。
+    /// AtomGit 不返回 digest，没有这条回退时自动更新永远拿不到可校验的包。
+    /// </summary>
+    private async Task<string?> ResolveExpectedShaAsync(
+        ReleaseInfo release,
+        ReleaseAsset installer,
+        CancellationToken cancellationToken)
+    {
+        if (!string.IsNullOrWhiteSpace(installer.Digest)
+            && installer.Digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase))
+        {
+            return installer.Digest["sha256:".Length..].Trim().ToLowerInvariant();
+        }
+
+        ReleaseAsset? manifest = release.Assets.FirstOrDefault(a =>
+            string.Equals(a.Name, "manifest.json", StringComparison.OrdinalIgnoreCase));
+        if (manifest is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            string? json = await FetchTextFirstSuccessAsync(manifest.DownloadUrl, cancellationToken).ConfigureAwait(false);
+            if (json is null)
+            {
+                return null;
+            }
+
+            using JsonDocument doc = JsonDocument.Parse(json);
+            string? sha = GetString(doc.RootElement, "sha256");
+            if (string.IsNullOrWhiteSpace(sha))
+            {
+                return null;
+            }
+
+            // 清单记录的是它自己那一版的安装包名：名字不符说明镜像把不同版本的清单和包混在一起了。
+            string? fileName = GetString(doc.RootElement, "installer");
+            if (!string.IsNullOrWhiteSpace(fileName)
+                && !string.Equals(fileName, installer.Name, StringComparison.OrdinalIgnoreCase))
+            {
+                _log.Warn($"校验清单与安装包不匹配（{fileName} ≠ {installer.Name}），忽略清单校验值");
+                return null;
+            }
+
+            return sha.Trim().ToLowerInvariant();
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            // 清单读不到不影响下载本身，只是缺少校验值；自动更新会因此跳过安装。
+            _log.Warn($"读取校验清单失败：{ex.Message}");
+            return null;
+        }
+    }
+
+    /// <summary>按候选顺序取第一个能读到的文本资源（目前只用于 manifest.json）。</summary>
+    private async Task<string?> FetchTextFirstSuccessAsync(string url, CancellationToken cancellationToken)
+    {
+        foreach (string candidate in PreferLastGood(BuildUrlCandidates(url), _lastGoodDownloadUrl))
+        {
+            if (!await IsHostReachableAsync(candidate, cancellationToken).ConfigureAwait(false))
+            {
+                continue;
+            }
+
+            try
+            {
+                using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(AppConstants.UpdateCheckTimeoutSeconds));
+                using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(
+                    cancellationToken, timeout.Token);
+                using HttpResponseMessage response = await Http.GetAsync(candidate, linked.Token).ConfigureAwait(false);
+                response.EnsureSuccessStatusCode();
+                return await response.Content.ReadAsStringAsync(linked.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _log.Warn($"读取 {candidate} 失败：{ex.Message}");
+            }
+        }
+
+        return null;
     }
 
     /// <summary>
@@ -306,6 +409,7 @@ public sealed class UpdateService : IUpdateService
     private async Task<UpdateDownloadResult> DownloadFromAsync(
         string url,
         ReleaseAsset installer,
+        string? expectedSha,
         IProgress<int>? progress,
         CancellationToken cancellationToken)
     {
@@ -359,19 +463,17 @@ public sealed class UpdateService : IUpdateService
                 sha = Convert.ToHexString(hasher.GetHashAndReset()).ToLowerInvariant();
             } // 此处关闭写句柄，随后才能安全地移动/覆盖文件。
 
-            // GitHub 的 assets 带 digest（sha256:xxx），AtomGit 文档无此字段。
+            // 期望值来自 GitHub 附件的 digest，缺失时来自发布里的 manifest.json。
             // 有校验值则必须比对：镜像投毒或传输损坏会在这里暴露，此时绝不能把包交给用户执行，
             // 直接删掉半成品并抛错，由上层换下一个候选源重试。
             bool verified = false;
             string note;
-            if (!string.IsNullOrWhiteSpace(installer.Digest)
-                && installer.Digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase))
+            if (!string.IsNullOrWhiteSpace(expectedSha))
             {
-                string expected = installer.Digest["sha256:".Length..].Trim();
-                verified = string.Equals(expected, sha, StringComparison.OrdinalIgnoreCase);
+                verified = string.Equals(expectedSha, sha, StringComparison.OrdinalIgnoreCase);
                 note = verified
                     ? $"SHA256 校验通过（{ShortHash(sha)}…）"
-                    : $"SHA256 校验失败：期望 {expected}，实际 {sha}";
+                    : $"SHA256 校验失败：期望 {expectedSha}，实际 {sha}";
                 if (!verified)
                 {
                     // 删掉 staging 后抛出，catch 里的 TryDeletePartial 会兜底；正式路径始终不被写入。

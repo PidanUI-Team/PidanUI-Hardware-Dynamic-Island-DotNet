@@ -468,10 +468,24 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
         set
         {
-            if (value >= 0 && value < AppConstants.UpdateSourceOptions.Length)
+            if (value < 0 || value >= AppConstants.UpdateSourceOptions.Length)
             {
-                _config.SetUpdateSource(AppConstants.UpdateSourceOptions[value]);
+                return;
             }
+
+            UpdateSourcePreference source = AppConstants.UpdateSourceOptions[value];
+            if (source == _config.UpdateSource)
+            {
+                return;
+            }
+
+            _config.SetUpdateSource(source);
+            // 换源后旧的检查结果和安装包都属于上一个源：继续用会让「立即更新」下载到与当前源不符的包。
+            _lastCheck = null;
+            _downloadedInstaller = null;
+            _downloadedReleaseTag = null;
+            UpdateStatus = "更新源已切换，请重新检查更新";
+            NotifyUpdateAvailability();
         }
     }
 
@@ -591,6 +605,8 @@ public sealed partial class SettingsViewModel : ObservableObject
                 return;
             }
 
+            // 冷启动直接下载时也要记住这次结果，否则下载完成后「立即更新」仍然点不动。
+            _lastCheck = check;
             await EnsureInstallerAsync(check, cts.Token).ConfigureAwait(true);
         }
         catch (OperationCanceledException)
@@ -626,6 +642,7 @@ public sealed partial class SettingsViewModel : ObservableObject
 
         IsInstallingUpdate = true;
         UpdateStatus = "正在准备更新…";
+        UpdateProgress = 0;
         using CancellationTokenSource cts = new();
         _downloadCts = cts;
         try
@@ -675,7 +692,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             && string.Equals(_downloadedReleaseTag, check.Release.TagName, StringComparison.Ordinal)
             && File.Exists(_downloadedInstaller))
         {
-            UpdateStatus = $"已下载：{_downloadedInstaller}（可直接「立即更新」）";
+            UpdateStatus = $"使用已下载的安装包：{_downloadedInstaller}";
             return _downloadedInstaller;
         }
 

@@ -70,7 +70,7 @@ PidanUI-Hardware-Dynamic-Island-DotNet/
 - iss 的 `AppId` 与 `DefaultDirName` 是就地覆盖升级的根基，**跨版本必须保持不变**；产物名带版本号；`CloseApplications` / `RestartApplications` 支撑静默升级（`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /FORCECLOSEAPPLICATIONS`，不传 `/NORESTARTAPPLICATIONS` 则装完拉起）。安装默认不带轮换图，`carousel` 与 `config.json` / `Logs` 属用户数据，不随升级/卸载改动。托盘图标用程序内嵌资源，**不要恢复 iss 的 `Resources` 打包行**。
 
 **更新模块与配置兼容**
-- 在线更新源是应用内常量：主源 GitHub Releases latest，失败自动回退 AtomGit（gitcode）镜像，也可由 `update_source` 指定单一源；两源字段差异（AtomGit 的 tag/prerelease/assets 可空）在解析层归一。按 `System.Version` 比较、过滤 prerelease，安装包下载到临时目录并算 SHA256（GitHub 带 `sha256:` 摘要时校验，不符即删包换源）。
+- 在线更新源是应用内常量：主源 GitHub Releases latest，失败自动回退 AtomGit（gitcode）镜像，也可由 `update_source` 指定单一源；两源字段差异（AtomGit 的 tag/prerelease/assets 可空）在解析层归一。按 `System.Version` 比较、过滤 prerelease，安装包下载到临时目录并算 SHA256：优先比对附件 `digest`，缺失时读发布里的 `manifest.json`（流水线写入 `installer` / `sha256`，安装包名不符即忽略），不符即删包换源。
 - 安装复用 iss 的静默参数（`AppConstants.InstallerSilentArguments`，不传 `/NORESTARTAPPLICATIONS`，装完由安装器拉起）：设置页「立即更新」拉起后主程序必须退出并释放单实例互斥体；启动时自动更新只在「安装器登记的目录」内运行（HKCU 卸载项 `InstallLocation` 与当前目录一致），便携版一律跳过，且只安装校验通过的包。
 - `config.json` 有 `config_version` 架构版本：低于当前值按版本顺序迁移，只删已知下线键（如 `fullscreen_hide`）、保留未知键、写回新版本号；**高于当前值（来自更新版本）时整份跳过**——不删键、不回写版本，保证回滚到旧版程序后仍能读到它认识的全部键。升级前走 `BackupForUpgrade()` 备份。
 - 设置窗口更新进度条等只读属性绑定必须 `Mode=OneWay`；状态码属性 setter 不可为 `private set`（`ProgressBar.Value` 默认 TwoWay 会回写只读属性抛 `InvalidOperationException`，曾导致设置窗口崩溃）。首次点「打开下载目录」要先 `Directory.CreateDirectory` 再打开。
