@@ -13,7 +13,7 @@
 
 目标机需安装 **.NET 10 Desktop Runtime**（框架依赖发布）。
 
-**最低系统要求由 .NET 10 运行时决定（Windows 10 1607 及以上）**，仅支持 64 位。项目不再把下限钉在某个 Windows SDK 版本上：两个工程的目标框架都是 `net10.0-windows`（不带版本号），也不再设置 `SupportedOSPlatformVersion`，因此 apphost 不会拦截旧系统。蓝牙 / Wi‑Fi 采样不走 CsWinRT 投影，而是手写激活，这也是能去掉 TFM 版本号的原因（实现与取舍见 [MonitorModule/AGENTS.md](https://github.com/PidanUI-Team/Hardware-Monitor-Module/blob/master/AGENTS.md) §3.3）；GPU 走 DXGI，没有版本门槛。缺少的能力不靠版本号挡：监控模块在探测到系统没有 `Windows.Devices.Radios` 契约（或缺少 WinRT 激活入口）时抛 `MonitoringNotSupportedException`，界面据此禁用蓝牙 / Wi‑Fi 监控列并置灰设置项；没有对应硬件的机器同样按不可用处理。
+**最低系统要求由 .NET 10 运行时决定（Windows 10 1607 及以上）**，仅支持 64 位。项目不再把下限钉在某个 Windows SDK 版本上：两个工程的目标框架都是 `net10.0-windows`（不带版本号），也不再设置 `SupportedOSPlatformVersion`，因此 apphost 不会拦截旧系统。蓝牙 / Wi‑Fi 采样不走 CsWinRT 投影，而是手写激活，这也是能去掉 TFM 版本号的原因（实现与取舍见 [MonitorModule/AGENTS.md](https://github.com/PidanUI-Team/Hardware-Monitor-Module/blob/master/AGENTS.md) §3.3）；GPU 走 DXGI，没有版本门槛。缺少的能力不靠版本号挡：监控模块在探测到系统没有 `Windows.Devices.Radios` 契约（或缺少 WinRT 激活入口）、没有系统电池（`BatteryFlag = NoSystemBattery`）、没有可调亮度（WMI `WmiMonitorBrightness` 类缺失或没有任何实例）时抛 `MonitoringNotSupportedException`，界面据此禁用对应监控列并置灰设置项；没有对应硬件的机器同样按不可用处理。
 
 ```bash
 dotnet build PidanUI-Hardware-Dynamic-Island-DotNet.slnx -c Release
