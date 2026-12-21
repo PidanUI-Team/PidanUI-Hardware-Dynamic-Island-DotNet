@@ -169,7 +169,14 @@
                                 <TextBlock Text="刷新频率" FontSize="11" Foreground="{Binding Palette.Muted}" />
                                 <ComboBox Margin="0,4,0,0" Height="28"
                                           ItemsSource="{Binding RefreshRates}"
-                                          SelectedIndex="{Binding RefreshIndex, Mode=TwoWay}" />
+                                          SelectedIndex="{Binding RefreshIndex, Mode=TwoWay}">
+                                    <!-- 只在这一层补单位，RefreshRates 仍是纯秒数，与右键菜单的「N 秒」口径一致。 -->
+                                    <ComboBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Text="{Binding StringFormat='{}{0} 秒'}" />
+                                        </DataTemplate>
+                                    </ComboBox.ItemTemplate>
+                                </ComboBox>
                             </StackPanel>
 
                             <StackPanel Margin="0,14,0,0">
