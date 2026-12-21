@@ -27,6 +27,17 @@ public enum UpdateSource
     AtomGit,
 }
 
+/// <summary>
+/// 用户选择的更新源偏好。Auto 保留「GitHub 优先、失败回退 AtomGit」的默认链路，
+/// 另外两档只在用户明确指定时使用，用于绕开被限流或不可达的源。
+/// </summary>
+public enum UpdateSourcePreference
+{
+    Auto,
+    GitHub,
+    AtomGit,
+}
+
 /// <summary>版本检查结果；Error 非空时其余字段可能为空。</summary>
 public sealed record UpdateCheckResult(
     bool HasUpdate,

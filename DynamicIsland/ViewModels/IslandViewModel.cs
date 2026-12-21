@@ -28,7 +28,11 @@ public sealed partial class IslandViewModel : ObservableObject
     private readonly IDeviceInfoService _deviceInfo;
     private bool _isTopmost;
     private bool _silentRestart;
+    // 上次生效的灵动岛倍率：配置变更时据此判断是否需要重算 Fit。
+    private double _islandScale;
     private IReadOnlySet<MetricKind> _enabledMetrics;
+    // 规范化写回配置会同步触发 OnConfigChanged：用标志挡住递归写回，只保留一次收敛。
+    private bool _normalizingMetrics;
     // 后台采样频率快于 UI 消费能力时合并为一次 UI 刷新，避免 InvokeAsync 排队堆积。
     private readonly object _sampleGate = new();
     private bool _applyScheduled;
@@ -46,8 +50,7 @@ public sealed partial class IslandViewModel : ObservableObject
         IDeviceInfoService deviceInfo)
     {
         _ui = System.Windows.Application.Current.Dispatcher;
-        _sampling = sampling;
-        _config = config;
+        _sampling = sampling;        _config = config;
         _theme = theme;
         _photo = photo;
         _scale = scale;
@@ -58,15 +61,26 @@ public sealed partial class IslandViewModel : ObservableObject
         _deviceInfo = deviceInfo;
         _isTopmost = config.Topmost;
         _silentRestart = config.SilentRestart;
+        _islandScale = config.IslandScale;
         // 配置里的索引可能超出当前机器实际 GPU 数（换机 / 手工改配置），越界时回落到"全部取最大"。
         int storedGpuIndex = config.SelectedGpuIndex;
         selectedGpuIndex = storedGpuIndex < _deviceInfo.GpuNames.Count ? storedGpuIndex : -1;
         HasBattery = _sampling.GetBattery().Percent.HasValue;
+        // 台式机（无电池）没有电池列、默认只有 5 列：自动补开音量列凑满 6 列上限。
+        // 只在配置里从未写过音量开关、且机器确实有音频输出端点时生效，用户手动关掉后不会再被自动打开。
+        if (!HasBattery
+            && _sampling.IsMetricAvailable(MetricKind.Volume)
+            && _config.GetMetricSetting(MetricKind.Volume) is null)
+        {
+            _config.SetMetricEnabled(MetricKind.Volume, true);
+        }
+
         _enabledMetrics = ReadUsableMetrics();
         _sampling.SetEnabledMetrics(_enabledMetrics);
 
         _sampling.SampleUpdated += OnSampleUpdated;
         _sampling.MonitorFaulted += OnMonitorFaulted;
+        _sampling.AvailabilityChanged += OnAvailabilityChanged;
         _theme.ThemeChanged += OnThemeChanged;
         _photo.Changed += OnPhotoChanged;
         _photo.FilesChanged += OnPhotoFilesChanged;
@@ -121,7 +135,12 @@ public sealed partial class IslandViewModel : ObservableObject
     /// <summary>轮换图模式锁定深色，此时不允许切换主题。</summary>
     public bool CanChangeTheme => !PhotoOn;
 
-    partial void OnPhotoOnChanged(bool value) => OnPropertyChanged(nameof(CanChangeTheme));
+    partial void OnPhotoOnChanged(bool value)
+    {
+        OnPropertyChanged(nameof(CanChangeTheme));
+        // 背景图开启时窗口宽度锁定为满列宽，开关背景会改变窗口宽度。
+        UpdateWidth();
+    }
 
     /// <summary>是否定时切换图片；关闭后仍保留当前图片并支持手动切换。</summary>
     public bool PhotoAutoRotation => _config.PhotoAutoRotation;
@@ -183,6 +202,35 @@ public sealed partial class IslandViewModel : ObservableObject
     /// <summary>监控项是否参与采集与显示。</summary>
     public bool IsMetricEnabled(MetricKind kind) => _enabledMetrics.Contains(kind);
 
+    /// <summary>当前生效的灵动岛大小倍率，供设置面板下拉回显。</summary>
+    public double IslandScale => _config.IslandScale;
+
+    /// <summary>
+    /// 灵动岛整体大小倍率（1 / 1.25 / 1.5）。写配置后由 OnConfigChanged 统一重算 Fit，
+    /// 窗口尺寸、圆环、文字与背景图随同一条 LayoutTransform 等比缩放。
+    /// </summary>
+    [RelayCommand]
+    private void SetIslandScale(double scale)
+    {
+        _config.SetIslandScale(scale);
+        _log.Info($"灵动岛大小调整为 {scale:0.##}x");
+    }
+
+    /// <summary>列键到指标枚举的唯一映射：建列与规范化共用，避免两处各写一份 switch。</summary>
+    private static readonly Dictionary<string, MetricKind> ColumnKindByKey = new(StringComparer.Ordinal)
+    {
+        ["cpu"] = MetricKind.Cpu,
+        ["mem"] = MetricKind.Memory,
+        ["gpu"] = MetricKind.Gpu,
+        ["disk"] = MetricKind.Disk,
+        ["bat"] = MetricKind.Battery,
+        ["net"] = MetricKind.Network,
+        ["vol"] = MetricKind.Volume,
+        ["bri"] = MetricKind.Brightness,
+        ["bt"] = MetricKind.Bluetooth,
+        ["wifi"] = MetricKind.Wifi,
+    };
+
     /// <summary>设置监控项开关；写入配置后由 OnConfigChanged 统一刷新采样与列。</summary>
     public void SetMetricEnabled(MetricKind kind, bool enabled)
     {
@@ -195,24 +243,93 @@ public sealed partial class IslandViewModel : ObservableObject
             return;
         }
 
+        // 监控列上限 6 列：再开一个可显示的监控列会超限，直接忽略并说明。
+        if (enabled && IsVisibleMetric(kind) && visibleAfter >= AppConstants.MaxColumns)
+        {
+            _log.Info($"监控列上限 {AppConstants.MaxColumns} 列，已忽略开启 {kind} 操作");
+            MetricFlagsRevision++;
+            return;
+        }
+
         _config.SetMetricEnabled(kind, enabled);
         _log.Info($"监控项 {kind} 已{(enabled ? "开启" : "关闭")}");
     }
 
-    /// <summary>无电池机器上电池列不参与显示，也不计入“至少一列”的判断。</summary>
-    private bool IsVisibleMetric(MetricKind kind) => HasBattery || kind != MetricKind.Battery;
+    /// <summary>该监控项在当前硬件上是否可用：不可用时隐藏列、设置开关置灰。</summary>
+    public bool IsMetricSupported(MetricKind kind) => IsVisibleMetric(kind);
 
-    /// <summary>读取配置中的监控项，必要时补开一个可显示项。</summary>
+    /// <summary>
+    /// 当前硬件上实际能显示的监控项：电池由 HasBattery 判定，亮度/蓝牙/Wi‑Fi 由采样服务的能力探测判定
+    /// （无对应硬件即不可显示），其余指标恒可显示。
+    /// </summary>
+    private bool IsVisibleMetric(MetricKind kind)
+        => kind == MetricKind.Battery ? HasBattery : _sampling.IsMetricAvailable(kind);
+
+    /// <summary>
+    /// 把配置里的启用集合收敛成"能真正占列"的集合：只有启用且硬件可见的项才占列，
+    /// 按 AllColumns 顺序保留前 MaxColumns 个，超出的启用项写回配置关闭。
+    /// 这样开关状态与列一一对应，不会出现"开关开着却没有对应列"。
+    /// 暂时不可见的启用项既不占列也不关闭，硬件回来后原样恢复。
+    /// </summary>
+    private IReadOnlySet<MetricKind> NormalizeMetricSelection(IReadOnlySet<MetricKind> enabled, bool persist)
+    {
+        List<MetricKind> dropped = [];
+        int visibleCount = 0;
+        foreach ((string key, string _) in AppConstants.AllColumns)
+        {
+            if (!ColumnKindByKey.TryGetValue(key, out MetricKind kind)
+                || !enabled.Contains(kind)
+                || !IsVisibleMetric(kind))
+            {
+                continue;
+            }
+
+            visibleCount++;
+            if (visibleCount > AppConstants.MaxColumns)
+            {
+                dropped.Add(kind);
+            }
+        }
+
+        if (dropped.Count == 0)
+        {
+            return enabled;
+        }
+
+        if (persist && !_normalizingMetrics)
+        {
+            // 写回配置会同步触发 OnConfigChanged，用标志挡住递归写回。
+            bool resume = !_normalizingMetrics;
+            _normalizingMetrics = true;
+            try
+            {
+                foreach (MetricKind kind in dropped)
+                {
+                    _config.SetMetricEnabled(kind, false);
+                }
+            }
+            finally
+            {
+                _normalizingMetrics = resume;
+            }
+
+            _log.Info($"监控列上限 {AppConstants.MaxColumns} 列，已关闭超限的 {string.Join(" / ", dropped)}");
+        }
+
+        return enabled.Where(kind => !dropped.Contains(kind)).ToHashSet();
+    }
+
+    /// <summary>读取配置中的监控项并收敛到列上限，必要时补开一个可显示项。</summary>
     private IReadOnlySet<MetricKind> ReadUsableMetrics()
     {
-        IReadOnlySet<MetricKind> enabled = _config.EnabledMetrics;
+        IReadOnlySet<MetricKind> enabled = NormalizeMetricSelection(_config.EnabledMetrics, persist: true);
         if (enabled.Any(IsVisibleMetric))
         {
             return enabled;
         }
 
         _config.SetMetricEnabled(MetricKind.Cpu, true);
-        return _config.EnabledMetrics;
+        return NormalizeMetricSelection(_config.EnabledMetrics, persist: false);
     }
 
     /// <summary>当前显示占用率的 GPU 索引；-1 表示自动取全部卡中最大值（默认口径）。</summary>
@@ -505,7 +622,7 @@ public sealed partial class IslandViewModel : ObservableObject
         HideRequested?.Invoke();
         // 窗口看不见时没人看数值，继续采样只是白烧 CPU；冻结比 Stop/Start 便宜，且读数会定格。
         FreezeSampling("灵动岛收起为托盘图标");
-        // 窗口隐藏时同步冻结图片轮换：停止定时推进与后台解码，避免不可见时继续解 1200px PNG。
+        // 窗口隐藏时同步冻结图片轮换：停止定时推进与后台解码，避免不可见时继续解码高分背景图。
         // 已禁用自动轮换时图片轮换本就处于冻结状态，不重复叠加隐藏冻结。
         if (PhotoAutoRotation)
         {
@@ -602,24 +719,24 @@ public sealed partial class IslandViewModel : ObservableObject
     private void BuildColumns()
     {
         Columns.Clear();
-        // 等宽列 + 计入列宽的间距，保证相邻指标间隔一致。
-        double uniformWidth = AppConstants.ColumnWidth(HasBattery);
-        IEnumerable<(string Key, string Label, double Width)> columns = AppConstants.AllColumns
-            .Where(column => HasBattery || column.Key != "bat");
-        foreach ((string key, string label, _) in columns)
+        // 所有监控列等宽，宽度已含列间距。
+        foreach ((string key, string label) in AppConstants.AllColumns)
         {
-            MetricKind kind = key switch
+            // 列数上限 6 列，超出部分不再追加（开启前的 SetMetricEnabled 已拦截，这里兜底）。
+            if (Columns.Count >= AppConstants.MaxColumns)
             {
-                "cpu" => MetricKind.Cpu,
-                "mem" => MetricKind.Memory,
-                "gpu" => MetricKind.Gpu,
-                "disk" => MetricKind.Disk,
-                "bat" => MetricKind.Battery,
-                _ => MetricKind.Network,
-            };
-            if (_enabledMetrics.Contains(kind))
+                break;
+            }
+
+            // 未知键直接跳过：绝不兜底成某个已有指标，否则会重复显示同一列。
+            if (!ColumnKindByKey.TryGetValue(key, out MetricKind kind))
             {
-                Columns.Add(new MetricColumnViewModel(kind, label, uniformWidth));
+                continue;
+            }
+
+            if (_enabledMetrics.Contains(kind) && IsVisibleMetric(kind))
+            {
+                Columns.Add(new MetricColumnViewModel(kind, label, AppConstants.ColumnSpan));
             }
         }
     }
@@ -636,6 +753,8 @@ public sealed partial class IslandViewModel : ObservableObject
         if (hasBattery != HasBattery)
         {
             HasBattery = hasBattery;
+            // 电池出现/消失会改变“哪些启用项真正占列”，超限项要重新收敛。
+            SyncMetricSelection();
             BuildColumns();
             ApplyTheme();
             UpdateScale();
@@ -680,6 +799,39 @@ public sealed partial class IslandViewModel : ObservableObject
                         Math.Max(down, up) / AppConstants.NetworkFullScale,
                         Formatting.Network(down, up, text));
                     break;
+                case MetricKind.Volume:
+                    double? volume = _sampling.GetVolume();
+                    if (volume is null)
+                    {
+                        // 读不到（无输出端点 / COM 调用失败）：退化成占位符，不显示假的 0%。
+                        column.Update(0, "—");
+                    }
+                    else if (_sampling.GetMuted() == true)
+                    {
+                        // 静音时端点仍报告静音前的刻度，占用必须按 0 渲染，否则圆环会显示"有声音"。
+                        column.Update(0, "静音");
+                    }
+                    else
+                    {
+                        column.Update(volume.Value, Formatting.Percent(volume.Value, text));
+                    }
+                    break;
+                case MetricKind.Brightness:
+                    double? brightness = _sampling.GetBrightness();
+                    column.Update(brightness ?? 0,
+                        brightness is null ? "—" : Formatting.Percent(brightness.Value, text));
+                    break;
+                case MetricKind.Bluetooth:
+                    bool? bluetoothOn = _sampling.GetBluetoothOn();
+                    // 开/关状态用伪占用渲染：开 = 100% 圆环，关 = 0% 圆环。
+                    column.Update(bluetoothOn == true ? 1 : 0,
+                        bluetoothOn is null ? "—" : (bluetoothOn.Value ? "开" : "关"));
+                    break;
+                case MetricKind.Wifi:
+                    bool? wifiOn = _sampling.GetWifiOn();
+                    column.Update(wifiOn == true ? 1 : 0,
+                        wifiOn is null ? "—" : (wifiOn.Value ? "开" : "关"));
+                    break;
             }
         }
     }
@@ -723,6 +875,51 @@ public sealed partial class IslandViewModel : ObservableObject
         _log.Error($"监控采集异常（{args.Source}）", args.Exception);
     }
 
+    /// <summary>
+    /// 硬件能力变化（插拔无线网卡、音频端点出现等）：重建监控列并刷新设置面板的置灰状态。
+    /// 事件来自后台采样线程，必须切回界面线程。
+    /// </summary>
+    /// <summary>
+    /// 收敛启用集合并同步到采样服务：硬件能力变化后可能有新的启用项开始占列（要进采样集），
+    /// 也可能因多出一列而超限（要按上限写回关闭）。返回是否真的改动了生效集合。
+    /// </summary>
+    private bool SyncMetricSelection()
+    {
+        IReadOnlySet<MetricKind> enabled = ReadUsableMetrics();
+        bool changed = enabled.Count != _enabledMetrics.Count
+            || _enabledMetrics.Any(kind => !enabled.Contains(kind));
+        if (!changed)
+        {
+            return false;
+        }
+
+        _enabledMetrics = enabled;
+        // GPU 监控项重新启用时允许重新判定一次可用卡集合（启用后随即重新定死）。
+        _usableGpuSetFinalized = false;
+        ApplySamplingMetrics(enabled);
+        return true;
+    }
+
+    private void OnAvailabilityChanged(object? sender, EventArgs e)
+    {
+        _ui.InvokeAsync(() =>
+        {
+            int before = Columns.Count;
+            // 能力变化会改变“哪些启用项能真正占列”，先重新收敛一次：多出来的可见项要进采样集
+            // （否则列出现但读数一直是“—”），超限的启用项要写回关闭。
+            SyncMetricSelection();
+            MetricFlagsRevision++;
+            BuildColumns();
+            ApplyTheme();
+            UpdateScale();
+            ApplyValues();
+            if (Columns.Count != before)
+            {
+                _log.Info($"硬件能力变化，监控列 {before} → {Columns.Count} 个");
+            }
+        });
+    }
+
     private void OnThemeChanged(object? sender, EventArgs e) => ApplyTheme();
 
     private void OnPhotoChanged(object? sender, EventArgs e) => ApplyPhoto();
@@ -749,6 +946,15 @@ public sealed partial class IslandViewModel : ObservableObject
             SilentRestart = _config.SilentRestart;
         }
 
+        // 灵动岛大小改变：只重算 Fit，窗口尺寸、圆环、文字与背景图一起等比缩放，列集合不动。
+        double configuredScale = _config.IslandScale;
+        if (Math.Abs(configuredScale - _islandScale) > 1e-9)
+        {
+            _islandScale = configuredScale;
+            OnPropertyChanged(nameof(IslandScale));
+            UpdateScale();
+        }
+
         int configuredGpu = _config.SelectedGpuIndex;
         if (SelectedGpuIndex != configuredGpu
             && configuredGpu < _deviceInfo.GpuNames.Count)
@@ -757,16 +963,10 @@ public sealed partial class IslandViewModel : ObservableObject
             ApplyValues();
         }
 
-        IReadOnlySet<MetricKind> enabled = ReadUsableMetrics();
-        bool changed = enabled.Count != _enabledMetrics.Count
-            || _enabledMetrics.Any(kind => !enabled.Contains(kind));
-        if (changed)
+        // 配置变化后统一收敛一次（含列上限），生效集合真变了才重建列。
+        // SetEnabledMetrics 会在列集合变化时重启采样时钟，让各列从同一拍开始。
+        if (SyncMetricSelection())
         {
-            _enabledMetrics = enabled;
-            // GPU 监控项重新启用时允许重新判定一次可用卡集合（启用后随即重新定死）。
-            _usableGpuSetFinalized = false;
-            // SetEnabledMetrics 会在列集合变化时重启采样时钟，让各列从同一拍开始。
-            ApplySamplingMetrics(enabled);
             BuildColumns();
             ApplyTheme();
             UpdateScale();
@@ -818,13 +1018,24 @@ public sealed partial class IslandViewModel : ObservableObject
 
     private void UpdateScale()
     {
-        // 缩放基准固定按满列计算：轮换图裁剪与整体比例不随列数变化。
-        double referenceWidth = AppConstants.StripWidth(HasBattery);
-        _scale.Refresh(referenceWidth);
+        // 缩放基准固定按满列 6 列计算（不再区分有无电池）：轮换图裁剪与整体比例不随列数变化。
+        // 用户倍率在基准之上相乘，1x 时与旧行为完全一致。
+        double referenceWidth = AppConstants.FullStripWidth;
+        _scale.Refresh(referenceWidth, _config.IslandScale);
         Fit = _scale.Fit;
 
-        // 实际窗口宽度随当前显示的列数增减。
-        double width = AppConstants.StripWidth(Columns.Count, HasBattery);
+        UpdateWidth();
+    }
+
+    /// <summary>
+    /// 按当前状态计算灵动岛宽度：平时随可见列数增减；显示图片背景时锁定为满列宽，
+    /// 与唯一的那一个裁剪尺寸（PhotoPanelWidth × PhotoPanelHeight）保持等比，避免贴图被二次裁切。
+    /// </summary>
+    private void UpdateWidth()
+    {
+        // 各列宽度并不相同，按可见列的实际宽度合计（含列间距）算窗口宽度。
+        double contentWidth = AppConstants.StripWidth(Columns.Sum(column => column.Width));
+        double width = PhotoOn ? Math.Max(contentWidth, AppConstants.FullStripWidth) : contentWidth;
         if (Math.Abs(BaseWidth - width) > 0.5)
         {
             BaseWidth = width;
@@ -839,6 +1050,7 @@ public sealed partial class IslandViewModel : ObservableObject
     {
         _sampling.SampleUpdated -= OnSampleUpdated;
         _sampling.MonitorFaulted -= OnMonitorFaulted;
+        _sampling.AvailabilityChanged -= OnAvailabilityChanged;
         _theme.ThemeChanged -= OnThemeChanged;
         _photo.Changed -= OnPhotoChanged;
         _photo.FilesChanged -= OnPhotoFilesChanged;

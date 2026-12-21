@@ -5,7 +5,6 @@ using System.Security.Principal;
 using System.Threading;
 using System.Windows;
 using System.Windows.Threading;
-using System.Windows.Interop;
 using DynamicIsland.Models;
 using DynamicIsland.Native;
 using DynamicIsland.Services;
@@ -115,14 +114,37 @@ public partial class App : Application
         _viewModel.ExitRequested += ExitApplication;
 
         _islandWindow = _services.GetRequiredService<IslandWindow>();
+        // 灵动岛是唯一常驻窗口：被直接关闭（Alt+F4 / 任务栏关闭）后，WPF 窗口不能再 Show，
+        // 只会剩下托盘图标和仍在监听的激活请求——那正是"幽灵 HWND + 关闭后 Show 抛异常"的来源。
+        // 因此关闭窗口即视为退出程序；退出流程自身触发的 Closed 用 _isExiting 排除。
+        _islandWindow.Closed += (_, _) =>
+        {
+            if (!_isExiting && !Dispatcher.HasShutdownStarted)
+            {
+                ExitApplication();
+            }
+        };
+
         ITrayService tray = _services.GetRequiredService<ITrayService>();
         tray.Initialize(
-            () => Dispatcher.Invoke(() => _viewModel.RestoreFromTrayCommand.Execute(null)),
+            () => Dispatcher.Invoke(() =>
+            {
+                if (!_isExiting && _islandWindow is { IsClosed: false })
+                {
+                    _viewModel.RestoreFromTrayCommand.Execute(null);
+                }
+            }),
             () => Dispatcher.Invoke(OpenSettings),
             () => Dispatcher.Invoke(ExitApplication));
 
         _services.GetRequiredService<ISamplingService>().Start();
         _islandWindow.Show();
+
+        // 界面已经可见后再做后台检查：自动更新失败（离线、镜像抖动）只写日志，不打扰启动。
+        if (_services.GetRequiredService<IConfigService>().AutoUpdate)
+        {
+            _ = AutoUpdateAsync();
+        }
     }
 
     protected override void OnExit(ExitEventArgs e)
@@ -160,7 +182,122 @@ public partial class App : Application
         base.OnExit(e);
     }
 
+    // ==== 自动更新 ====
+    /// <summary>
+    /// 启动后的后台自动更新：检查 → 下载 → 校验 → 静默安装 → 退出，安装器装完自行拉起新版本。
+    /// 全程不弹窗：离线、镜像抖动、校验失败都只写日志，下次启动再试。
+    /// </summary>
+    private async Task AutoUpdateAsync()
+    {
+        if (_services is null)
+        {
+            return;
+        }
+
+        ILogService log = _services.GetRequiredService<ILogService>();
+        IConfigService config = _services.GetRequiredService<IConfigService>();
+        IUpdateService update = _services.GetRequiredService<IUpdateService>();
+
+        // 调试时绝不自动装包：会把调试会话连同正在调试的程序一起静默替换掉。
+        if (Debugger.IsAttached)
+        {
+            log.Info("自动更新：检测到调试器，跳过");
+            return;
+        }
+
+        // 便携版 / 构建输出目录不在安装器登记的位置：自动覆盖安装只会在 Program Files 旁边
+        // 多出一份副本，旧副本仍被开机自启指向，形成双实例。这类运行方式留给用户手动装包。
+        if (!IsRunningFromInstallDirectory())
+        {
+            log.Info("自动更新：当前不是安装版目录，跳过（便携版请手动运行安装包）");
+            return;
+        }
+
+        // 总预算覆盖「检查 4 个候选 + 下载换源」的最坏情况，超时即放弃本次，不影响本次运行。
+        using CancellationTokenSource cts = new(TimeSpan.FromMinutes(10));
+        try
+        {
+            UpdateCheckResult check = await update.CheckAsync(config.UpdateSource, cts.Token).ConfigureAwait(false);
+            if (!check.HasUpdate || check.Release is null)
+            {
+                log.Info(check.Error is null ? "自动更新：已是最新版本" : $"自动更新：检查失败（{check.Error}）");
+                return;
+            }
+
+            log.Info($"自动更新：发现新版本 {check.LatestVersion}（来源 {check.Source}）");
+            UpdateDownloadResult result = await update.DownloadAsync(check.Release, null, cts.Token)
+                .ConfigureAwait(false);
+            if (!result.Success || result.InstallerPath is null)
+            {
+                log.Warn($"自动更新：下载失败（{result.Error}）");
+                return;
+            }
+
+            // 无人值守安装只接受校验通过的包：发布未提供摘要时无法排除镜像投毒，
+            // 宁可保留安装包等用户在设置页手动确认，也不静默执行来源不明的二进制。
+            if (!result.ChecksumVerified)
+            {
+                log.Warn($"自动更新：安装包无可用摘要，跳过自动安装（{result.ChecksumNote}）");
+                return;
+            }
+
+            await Dispatcher.InvokeAsync(() =>
+            {
+                if (_isExiting)
+                {
+                    return;
+                }
+
+                try
+                {
+                    update.StartInstaller(result.InstallerPath);
+                    log.Info("自动更新：已启动静默安装，程序退出");
+                    ExitApplication();
+                }
+                catch (Exception ex)
+                {
+                    // 启动安装器失败不能让灵动岛退出：用户还在用当前版本。
+                    log.Warn($"自动更新：启动安装程序失败（{ex.Message}）");
+                }
+            });
+        }
+        catch (OperationCanceledException)
+        {
+            log.Info("自动更新：检查或下载超时，放弃本次自动更新");
+        }
+        catch (Exception ex)
+        {
+            log.Warn($"自动更新：后台流程异常（{ex.Message}）");
+        }
+    }
+
     // ==== 权限与提权 ====
+    /// <summary>
+    /// 判断当前是否跑在安装器登记的目录里：安装器（PrivilegesRequired=lowest）把 InstallLocation
+    /// 写在当前用户卸载项下。键缺失或路径不符即视为便携版，自动更新不覆盖安装。
+    /// </summary>
+    private static bool IsRunningFromInstallDirectory()
+    {
+        try
+        {
+            using Microsoft.Win32.RegistryKey? key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(
+                @"Software\Microsoft\Windows\CurrentVersion\Uninstall\{F5C2E0D2-DBF1-4C09-889B-FDC233C12774}_is1");
+            if (key?.GetValue("InstallLocation") is not string location || location.Length == 0)
+            {
+                return false;
+            }
+
+            string installed = Path.TrimEndingDirectorySeparator(Path.GetFullPath(location));
+            string current = Path.TrimEndingDirectorySeparator(Path.GetFullPath(AppContext.BaseDirectory));
+            return string.Equals(installed, current, StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            // 注册表被策略限制时按便携版处理，宁可少装一次也不误覆盖。
+            return false;
+        }
+    }
+
     private static bool IsAdministrator()
     {
         using WindowsIdentity identity = WindowsIdentity.GetCurrent();
@@ -381,7 +518,13 @@ public partial class App : Application
 
     private void ActivateMainWindow()
     {
-        if (_isExiting || _islandWindow is null || _viewModel is null)
+        // 退出流程中窗口可能已被关闭（Shutdown 会先关窗，OnExit 才置 _isExiting），
+        // 这时再 RestoreFromTray → Show 必抛“关闭窗口后无法设置可见性”，因此把四个前置条件都判上。
+        if (_isExiting
+            || Dispatcher.HasShutdownStarted
+            || _islandWindow is null
+            || _islandWindow.IsClosed
+            || _viewModel is null)
         {
             return;
         }
@@ -389,13 +532,23 @@ public partial class App : Application
         if (!_islandWindow.IsVisible || _viewModel.Collapsed)
         {
             _viewModel.RestoreFromTrayCommand.Execute(null);
-            WindowApi.BringToFront(new WindowInteropHelper(_islandWindow).EnsureHandle());
+            BringIslandToFront();
             return;
         }
 
         _islandWindow.Activate();
         _islandWindow.Focus();
-        WindowApi.BringToFront(new WindowInteropHelper(_islandWindow).EnsureHandle());
+        BringIslandToFront();
+    }
+
+    /// <summary>按已缓存的 HWND 置前：句柄为零（窗口从未创建或已关闭）时跳过，绝不 EnsureHandle 造新窗口。</summary>
+    private void BringIslandToFront()
+    {
+        nint handle = _islandWindow?.Handle ?? nint.Zero;
+        if (handle != nint.Zero)
+        {
+            WindowApi.BringToFront(handle);
+        }
     }
 
     private void StopActivationListener()
@@ -495,7 +648,7 @@ public partial class App : Application
         {
             log.Error("处理致命异常过程中再次抛出致命异常，直接退出", exception);
             _restarting = false;
-            Shutdown();
+            BeginShutdown();
             return;
         }
 
@@ -507,7 +660,7 @@ public partial class App : Application
         {
             ReleaseSamplingUnderFatal(log);
             _restarting = false;
-            Shutdown();
+            BeginShutdown();
             return;
         }
 
@@ -539,7 +692,7 @@ public partial class App : Application
         {
             log.Error("致命异常处理本身失败，直接退出", handlerFailure);
             _restarting = false;
-            Shutdown();
+            BeginShutdown();
         }
     }
 
@@ -629,14 +782,15 @@ public partial class App : Application
         }
 
         log.Info("已启动新实例，旧进程退出");
-        Shutdown();
+        BeginShutdown();
     }
 
     // ==== 设置面板 ====
     // 模态窗口只保留一个实例；重复入口（托盘/齿轮）置前，不嵌套 ShowDialog。
     private void OpenSettings()
     {
-        if (_services is null || _viewModel is null)
+        // 退出中或灵动岛已关闭时不再开面板：Owner 窗口已销毁，ShowDialog 会连带抛异常。
+        if (_services is null || _viewModel is null || _isExiting || _islandWindow is not { IsClosed: false })
         {
             return;
         }
@@ -652,6 +806,9 @@ public partial class App : Application
         SettingsViewModel viewModel = _services.GetRequiredService<SettingsViewModel>();
         SettingsWindow window = new(viewModel) { Owner = _islandWindow };
         _settingsWindow = window;
+        // 安装器已拉起后必须退出：新旧进程同时占用单实例互斥体会让新版本起不来。
+        // 延后一拍再退，让「安装程序已启动」这行状态先画出来，也避免在命令执行栈里关掉自己的对话框。
+        viewModel.UpdateInstallStarted += () => Dispatcher.BeginInvoke(ExitApplication);
         window.Closed += (_, _) =>
         {
             // 面板是临时 VM，关闭时必须退订主 VM，否则每次打开都会泄漏一个事件处理器。
@@ -669,7 +826,8 @@ public partial class App : Application
     {
         Dispatcher.Invoke(() =>
         {
-            if (_services is null)
+            // 退出中不再新建报告窗口：Shutdown 阶段 CreateWindow 只会留下没人关的窗口句柄。
+            if (_services is null || _isExiting || Dispatcher.HasShutdownStarted)
             {
                 return;
             }
@@ -763,8 +921,25 @@ public partial class App : Application
         _services.GetRequiredService<IErrorReportService>().Record("图片上传", exception);
     }
 
+    /// <summary>
+    /// 运行期退出的统一入口：先置退出标志，把激活监听、托盘回调与窗口回调挡在外面，再交给 WPF 关窗。
+    /// Shutdown 是"先关窗、后进 OnExit"，只依赖 OnExit 里的置位会留下一段窗口期，
+    /// 期间第二实例激活或托盘恢复仍可能对已关闭的窗口调用 Show。
+    /// </summary>
+    private void BeginShutdown()
+    {
+        _isExiting = true;
+        Shutdown();
+    }
+
     private void ExitApplication()
     {
+        if (_isExiting)
+        {
+            return;
+        }
+
+        _isExiting = true;
         _settingsWindow?.Close();
         _reportWindow?.Close();
         Shutdown();

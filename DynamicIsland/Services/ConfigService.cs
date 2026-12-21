@@ -32,6 +32,10 @@ public sealed class ConfigService : IConfigService, IDisposable
             [MetricKind.Disk] = "disk",
             [MetricKind.Battery] = "bat",
             [MetricKind.Network] = "net",
+            [MetricKind.Volume] = "vol",
+            [MetricKind.Brightness] = "bri",
+            [MetricKind.Bluetooth] = "bt",
+            [MetricKind.Wifi] = "wifi",
         };
 
     // 原始文件存在但无法解析时置位，首次写盘前先备份原文件，避免手工维护的未知内容丢失。
@@ -153,6 +157,18 @@ public sealed class ConfigService : IConfigService, IDisposable
     // 默认询问用户：静默重启会吞掉"出了什么问题"的信号，只在用户明确选择后才用。
     public bool SilentRestart => ReadBool("silent_restart") ?? false;
 
+    // 默认自动：保持「GitHub 优先、失败回退 AtomGit」，用户显式指定源时才收窄链路。
+    public UpdateSourcePreference UpdateSource =>
+        ReadString("update_source")?.ToLowerInvariant() switch
+        {
+            "github" => UpdateSourcePreference.GitHub,
+            "atomgit" => UpdateSourcePreference.AtomGit,
+            _ => UpdateSourcePreference.Auto,
+        };
+
+    // 默认关闭：自动更新会静默替换正在运行的程序，必须由用户主动开启。
+    public bool AutoUpdate => ReadBool("auto_update") ?? false;
+
     // 默认 -1：在全部 GPU 中取最大占用率。 corrupt / 越界值都回落到该口径。
     public int SelectedGpuIndex
     {
@@ -187,8 +203,15 @@ public sealed class ConfigService : IConfigService, IDisposable
             return true;
         }
 
-        return ReadMetricBool(key) ?? true;
+        return ReadMetricBool(key) ?? IsDefaultMetricEnabled(kind);
     }
+
+    public bool? GetMetricSetting(MetricKind kind)
+        => MetricKeys.TryGetValue(kind, out string? key) ? ReadMetricBool(key) : null;
+
+    /// <summary>原六列默认启用；新增的音量/亮度/蓝牙/Wi-Fi 四列默认隐藏（音量在台式机由界面补开）。</summary>
+    private static bool IsDefaultMetricEnabled(MetricKind kind)
+        => kind is not (MetricKind.Volume or MetricKind.Brightness or MetricKind.Bluetooth or MetricKind.Wifi);
 
     public void SetTheme(string theme)
     {
@@ -275,6 +298,16 @@ public sealed class ConfigService : IConfigService, IDisposable
         SaveAndNotify();
     }
 
+    // 缺省 1x：只有用户在下拉里选过倍率才放大；超出三档的脏值一律按 1x 处理，避免把界面撑出屏幕。
+    public double IslandScale
+    {
+        get
+        {
+            double value = ReadDouble("island_scale") ?? AppConstants.DefaultIslandScale;
+            return AppConstants.IslandScaleOptions.Contains(value) ? value : AppConstants.DefaultIslandScale;
+        }
+    }
+
     public void SetSilentRestart(bool enabled)
     {
         if (SilentRestart == enabled)
@@ -283,6 +316,45 @@ public sealed class ConfigService : IConfigService, IDisposable
         }
 
         _root["silent_restart"] = enabled;
+        SaveAndNotify();
+    }
+
+    public void SetUpdateSource(UpdateSourcePreference source)
+    {
+        if (UpdateSource == source)
+        {
+            return;
+        }
+
+        _root["update_source"] = source switch
+        {
+            UpdateSourcePreference.GitHub => "github",
+            UpdateSourcePreference.AtomGit => "atomgit",
+            _ => "auto",
+        };
+        SaveAndNotify();
+    }
+
+    public void SetAutoUpdate(bool enabled)
+    {
+        if (AutoUpdate == enabled)
+        {
+            return;
+        }
+
+        _root["auto_update"] = enabled;
+        SaveAndNotify();
+    }
+
+    public void SetIslandScale(double scale)
+    {
+        // 只接受下拉里存在的档位：手工改配置写进 1.37 这种值不会落盘，读回也按 1x 处理。
+        if (!AppConstants.IslandScaleOptions.Contains(scale) || IslandScale == scale)
+        {
+            return;
+        }
+
+        _root["island_scale"] = scale;
         SaveAndNotify();
     }
 
@@ -357,6 +429,12 @@ public sealed class ConfigService : IConfigService, IDisposable
     private int? ReadInt(string key)
         => _root.TryGetPropertyValue(key, out JsonNode? node) && node is JsonValue value
            && value.TryGetValue<int>(out int result)
+            ? result
+            : null;
+
+    private double? ReadDouble(string key)
+        => _root.TryGetPropertyValue(key, out JsonNode? node) && node is JsonValue value
+           && value.TryGetValue<double>(out double result)
             ? result
             : null;
 

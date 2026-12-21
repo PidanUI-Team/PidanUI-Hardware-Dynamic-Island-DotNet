@@ -1,6 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
   <assemblyIdentity version="4.0.0.0" name="DynamicIsland" />
+  <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
+    <application>
+      <!-- 兼容性声明：只声明 Windows 10 及以上，不再把 2004（19041）当作最低要求。
+           目标框架是 net10.0-windows（不带 SDK 版本号）、也不再设 SupportedOSPlatformVersion，
+           apphost 因此不会拦截旧系统；实际下限由 .NET 10 运行时决定（Windows 10 1607+）。
+           本机缺少的能力（没有蓝牙/无线网卡、系统无 Radios 契约）由监控模块探测后抛出，
+           界面自动禁用对应监控列，不靠系统版本号挡。 -->
+      <supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}" />
+    </application>
+  </compatibility>
   <application xmlns="urn:schemas-microsoft-com:asm.v3">
     <windowsSettings>
       <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2</dpiAwareness>

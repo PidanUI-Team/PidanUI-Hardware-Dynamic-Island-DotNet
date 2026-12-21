@@ -136,6 +136,16 @@
                             <Button Margin="0,10,0,0" Height="30" Content="上传背景图…"
                                     Command="{Binding UploadPhotosCommand}" />
 
+                            <StackPanel Margin="0,12,0,0">
+                                <TextBlock Text="灵动岛大小" FontSize="11" Foreground="{Binding Palette.Muted}" />
+                                <ComboBox Margin="0,4,0,0" Height="28"
+                                          ItemsSource="{Binding IslandScaleLabels}"
+                                          SelectedIndex="{Binding SelectedIslandScaleIndex, Mode=TwoWay}" />
+                                <TextBlock Text="整条等比缩放（文字、圆环与背景图一起），超过屏宽 92% 会被自动夹住"
+                                           FontSize="10" Foreground="{Binding Palette.Muted}"
+                                           TextWrapping="Wrap" Margin="0,3,0,0" />
+                            </StackPanel>
+
                             <Separator Margin="0,14,0,10" Background="{Binding Palette.CardStroke}" />
 
                             <Button Height="30" Content="收起为托盘图标"
@@ -159,7 +169,14 @@
                                 <TextBlock Text="刷新频率" FontSize="11" Foreground="{Binding Palette.Muted}" />
                                 <ComboBox Margin="0,4,0,0" Height="28"
                                           ItemsSource="{Binding RefreshRates}"
-                                          SelectedIndex="{Binding RefreshIndex, Mode=TwoWay}" />
+                                          SelectedIndex="{Binding RefreshIndex, Mode=TwoWay}">
+                                    <!-- 只在这一层补单位，RefreshRates 仍是纯秒数，与右键菜单的「N 秒」口径一致。 -->
+                                    <ComboBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Text="{Binding StringFormat='{}{0} 秒'}" />
+                                        </DataTemplate>
+                                    </ComboBox.ItemTemplate>
+                                </ComboBox>
                             </StackPanel>
 
                             <StackPanel Margin="0,14,0,0">
@@ -203,23 +220,52 @@
                             <Button Margin="0,10,0,0" Height="30" Content="访问项目仓库"
                                     Command="{Binding OpenRepositoryCommand}" />
 
-                            <!-- ==== 在线更新：检查 / 下载安装包，安装由用户手动完成 ==== -->
+                            <!-- ==== 在线更新：检查 / 下载 / 静默安装，安装后由安装器拉起新版本 ==== -->
                             <StackPanel Margin="0,16,0,0">
                                 <TextBlock Text="在线更新" FontSize="11" FontWeight="SemiBold"
                                            Foreground="{Binding Palette.Text}" Margin="0,0,0,4" />
                                 <TextBlock Text="{Binding UpdateStatus}" TextWrapping="Wrap"
                                            Foreground="{Binding Palette.Muted}" FontSize="10" />
-                                <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
-                                    <Button Content="检查更新" Height="28" Margin="0,0,6,0"
+
+                                <TextBlock Text="更新源" FontSize="11" Foreground="{Binding Palette.Muted}"
+                                           Margin="0,8,0,0" />
+                                <ComboBox Margin="0,4,0,0" Height="28"
+                                          ItemsSource="{Binding UpdateSourceLabels}"
+                                          SelectedIndex="{Binding SelectedUpdateSourceIndex, Mode=TwoWay}"
+                                          IsEnabled="{Binding IsUpdateBusy, Converter={StaticResource InverseBooleanConverter}}" />
+                                <TextBlock Text="自动：GitHub 优先，失败回退 AtomGit 镜像"
+                                           FontSize="10" Foreground="{Binding Palette.Muted}"
+                                           TextWrapping="Wrap" Margin="0,3,0,0" />
+
+                                <CheckBox Margin="0,8,0,0" Content="启动时自动更新"
+                                          IsChecked="{Binding AutoUpdate}"
+                                          Foreground="{Binding Palette.Text}"
+                                          ToolTip="启动后自动检查、下载并静默安装；安装包校验通过才会安装。安装完成会自动重启灵动岛" />
+                                <TextBlock Text="仅安装版在下次启动时生效；便携版请手动运行安装包"
+                                           FontSize="10" Foreground="{Binding Palette.Muted}"
+                                           TextWrapping="Wrap" Margin="0,3,0,0" />
+
+                                <Grid Margin="0,8,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Button Grid.Column="0" Content="检查更新" Height="28" Margin="0,0,4,0"
                                             Command="{Binding CheckUpdateCommand}"
-                                            IsEnabled="{Binding IsCheckingUpdate, Converter={StaticResource InverseBooleanConverter}}" />
-                                    <Button Content="下载安装包" Height="28"
+                                            IsEnabled="{Binding IsUpdateBusy, Converter={StaticResource InverseBooleanConverter}}" />
+                                    <Button Grid.Column="1" Content="下载安装包" Height="28" Margin="4,0,0,0"
                                             Command="{Binding DownloadUpdateCommand}"
-                                            IsEnabled="{Binding IsDownloadingUpdate, Converter={StaticResource InverseBooleanConverter}}" />
-                                </StackPanel>
+                                            IsEnabled="{Binding IsUpdateBusy, Converter={StaticResource InverseBooleanConverter}}" />
+                                </Grid>
+
                                 <ProgressBar Height="6" Margin="0,6,0,0" Minimum="0" Maximum="100"
                                              Value="{Binding UpdateProgress, Mode=OneWay}"
-                                             Visibility="{Binding IsDownloadingUpdate, Converter={StaticResource BoolToVisibility}}" />
+                                             Visibility="{Binding ShowUpdateProgress, Converter={StaticResource BoolToVisibility}}" />
+
+                                <Button Content="立即更新" Height="28" Margin="0,8,0,0"
+                                        Command="{Binding InstallUpdateCommand}"
+                                        IsEnabled="{Binding CanInstallUpdate}"
+                                        ToolTip="下载（或复用已下载的安装包）后静默安装，安装完成会自动重启灵动岛" />
                                 <Button Content="打开下载目录" Height="28" Margin="0,8,0,0"
                                         Command="{Binding OpenDownloadFolderCommand}" />
                             </StackPanel>

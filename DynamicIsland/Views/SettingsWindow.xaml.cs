@@ -11,5 +11,7 @@ public partial class SettingsWindow : Window
         InitializeComponent();
         DataContext = viewModel;
         viewModel.CloseRequested += Close;
+        // 关窗即取消仍在跑的检查/下载请求：否则最坏要空耗几十秒才自然超时，用户也关不掉。
+        Closed += (_, _) => viewModel.CancelPendingOperations();
     }
 }
